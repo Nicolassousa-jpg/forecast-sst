@@ -42,7 +42,7 @@ def _inject_demo():
 def not_found(e):
     if request.path.startswith("/api/"):
         return jsonify({"error": "Endpoint não encontrado"}), 404
-    return redirect(url_for("home"))
+    return redirect(url_for("paginas.home"))
 
 
 def server_error(e):

@@ -77,18 +77,18 @@
         <span class="side-menu-chevron">▾</span>
       </button>
       <div class="side-menu-section-content">
-        <a href="{{ url_for('dashboard_view') }}" class="side-menu-link">
+        <a href="{{ url_for('paginas.dashboard_view') }}" class="side-menu-link">
           <span class="side-menu-icon">📊</span><span>Dashboard</span>
         </a>
 
         {% if session['user'].get('nivel') in ['Validador', 'Desenvolvedor'] %}
-        <a href="{{ url_for('validador_view') }}" class="side-menu-link">
+        <a href="{{ url_for('paginas.validador_view') }}" class="side-menu-link">
           <span class="side-menu-icon">✅</span><span>Validador</span>
         </a>
         {% endif %}
 
         {% if session['user'].get('nivel') == 'Desenvolvedor' %}
-        <a href="{{ url_for('desenvolvedor_view') }}" class="side-menu-link">
+        <a href="{{ url_for('paginas.desenvolvedor_view') }}" class="side-menu-link">
           <span class="side-menu-icon">🧰</span><span>Desenvolvedor</span>
         </a>
         {% endif %}

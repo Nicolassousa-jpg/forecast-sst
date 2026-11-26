@@ -25,16 +25,7 @@ from concurrent.futures import as_completed, ThreadPoolExecutor
 from datetime import datetime, datetime as _dt, timedelta
 
 import gspread
-from flask import (
-    current_app,
-    jsonify,
-    redirect,
-    render_template,
-    request,
-    send_file,
-    session,
-    url_for,
-)
+from flask import current_app, jsonify, redirect, render_template, request, send_file, session
 from flask_socketio import emit, join_room
 
 import auth_sheet
@@ -1015,39 +1006,6 @@ def test_notification():
     except Exception as e:
         logger.error(f"Erro ao enviar notificação de teste: {e}")
         return jsonify({"ok": False, "error": str(e)}), 500
-
-
-@app.route("/")
-def home():
-    if "user" in session:
-        nivel = session["user"].get("nivel")
-        if nivel == "Desenvolvedor":
-            return redirect(url_for("desenvolvedor_view"))
-        elif nivel == "Validador":
-            return redirect(url_for("validador_view"))
-        return redirect(url_for("dashboard_view"))
-    return render_template("index.html")
-
-
-@app.route("/dashboard")
-def dashboard_view():
-    if "user" not in session:
-        return redirect(url_for("home"))
-    return render_template("dashboard.html")
-
-
-@app.route("/validador")
-def validador_view():
-    if "user" not in session or session["user"].get("nivel") != "Validador":
-        return redirect(url_for("home"))
-    return render_template("validador.html")
-
-
-@app.route("/desenvolvedor")
-def desenvolvedor_view():
-    if "user" not in session or session["user"].get("nivel") != "Desenvolvedor":
-        return redirect(url_for("home"))
-    return render_template("desenvolvedor.html")
 
 
 # ==========================================

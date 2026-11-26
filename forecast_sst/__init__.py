@@ -35,10 +35,10 @@ def create_app() -> Flask:
     app.config["SESSION_COOKIE_SECURE"] = config.SESSION_COOKIE_SECURE
 
     from forecast_sst.hooks import register_hooks
-
+    from forecast_sst.blueprints.paginas import bp as paginas_bp
 
     register_hooks(app)
-
+    app.register_blueprint(paginas_bp)
 
     socketio.init_app(
         app,
