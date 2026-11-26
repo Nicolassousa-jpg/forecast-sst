@@ -40,6 +40,7 @@ def create_app() -> Flask:
     from forecast_sst.blueprints.notificacoes import bp as notificacoes_bp
     from forecast_sst.blueprints.forecast import bp as forecast_bp
     from forecast_sst.blueprints.reporte import bp as reporte_bp
+    from forecast_sst.blueprints.dev import bp as dev_bp
 
     register_hooks(app)
     app.register_blueprint(paginas_bp)
@@ -47,6 +48,7 @@ def create_app() -> Flask:
     app.register_blueprint(notificacoes_bp)
     app.register_blueprint(forecast_bp)
     app.register_blueprint(reporte_bp)
+    app.register_blueprint(dev_bp)
 
     socketio.init_app(
         app,
