@@ -130,4 +130,11 @@ templates/, static/         front-end
 
 ## Modo real
 
-Com `DEMO_MODE=0`, o app usa uma service account do Google e os IDs de planilha listados em `.env.example`. Nenhuma credencial faz parte deste repositório.
+Com `DEMO_MODE=0`, o app lê e grava em planilhas reais do Google Sheets, com o mesmo código. Para montar o seu ambiente com os dados fictícios:
+
+1. No Google Cloud, crie um projeto, ative as APIs **Google Sheets** e **Google Drive** e crie uma service account com uma chave JSON. Salve a chave como `credentials.json` na raiz do projeto.
+2. Crie 5 planilhas vazias no seu Drive (usuários, login, forecast, orçamento e reporte) e compartilhe cada uma com o e-mail da service account, como **Editor**.
+3. Copie `.env.example` para `.env`, troque para `DEMO_MODE=0` e preencha os IDs das planilhas.
+4. Rode `python scripts/popular_planilhas.py`. Ele cria as abas e copia o conteúdo de `demo_data/` para as planilhas.
+
+A cota de leitura da API do Google é de 60 requisições por minuto por usuário. O cache do app existe justamente para ficar abaixo dela. Nenhuma credencial nem ID de planilha faz parte deste repositório.
