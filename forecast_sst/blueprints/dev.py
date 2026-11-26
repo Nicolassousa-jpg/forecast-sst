@@ -1,13 +1,15 @@
 """Painel técnico: usuários, escopos, cache, backups, diagnóstico e avisos."""
+import io
 import os
 import re
 import time
 import traceback as _tb
 from datetime import datetime
 
-from flask import Blueprint, jsonify, redirect, render_template, request, session
+from flask import Blueprint, jsonify, redirect, render_template, request, send_file, session
 
 from cache import invalidate, stats as cache_stats
+from demo_sheets import is_demo
 from sheets import get_forecast_spreadsheet, get_users_spreadsheet, get_ws_forecast
 
 from forecast_sst.auth.decorators import login_required, role_required
@@ -1084,11 +1086,32 @@ def dev_backups_restore():
 # ==========================================
 # /api/dev/download-db
 # ==========================================
+def _xlsx_da_planilha(ss, nome_arquivo):
+    """Modo demo: monta o .xlsx a partir das abas em memória, sem ir ao Google."""
+    from openpyxl import Workbook
+    wb = Workbook()
+    wb.remove(wb.active)
+    for ws in ss.worksheets():
+        aba = wb.create_sheet(ws.title[:31])
+        for linha in ws.get_all_values():
+            aba.append(linha)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(
+        buf,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=nome_arquivo,
+    )
+
 @bp.route("/api/dev/download-db", methods=["GET"])
 @role_required("Desenvolvedor")
 def dev_download_db():
     try:
         ss = get_forecast_spreadsheet()
+        if is_demo():
+            return _xlsx_da_planilha(ss, "forecast_demo.xlsx")
         url = f"https://docs.google.com/spreadsheets/d/{ss.id}/export?format=xlsx"
         return redirect(url)
     except Exception as e:
@@ -1101,6 +1124,8 @@ def dev_download_db():
 def dev_download_users_db():
     try:
         ss = get_users_spreadsheet()
+        if is_demo():
+            return _xlsx_da_planilha(ss, "usuarios_demo.xlsx")
         url = f"https://docs.google.com/spreadsheets/d/{ss.id}/export?format=xlsx"
         return redirect(url)
     except Exception as e:

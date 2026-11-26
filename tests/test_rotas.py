@@ -71,3 +71,12 @@ def test_rejeicao_nao_muda_o_forecast(entrar):
     assert r.status_code == 200, r.get_json()
 
     assert _linha(sup, "NP49", "Psicólogo")["NOV"] == antes
+
+
+def test_download_da_base_no_demo_nao_sai_para_o_google(entrar):
+    dev = entrar("desenvolvedor")
+    for rota in ("/api/dev/download-db", "/api/dev/download-users-db"):
+        r = dev.get(rota)
+        assert r.status_code == 200, rota
+        assert r.mimetype.endswith("spreadsheetml.sheet")
+        assert r.data[:2] == b"PK"   # .xlsx é um zip

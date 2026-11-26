@@ -75,7 +75,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-São 44 testes que rodam sem internet nem credencial, porque usam o Google Sheets simulado. Eles cobrem as regras de senha, o rate limit, o captcha, as faixas de desvio do orçamento, a janela de edição por perfil, o cache com retry para o erro 429 e fluxos de ponta a ponta: login, permissões, e uma proposta do supervisor aprovada (ou rejeitada) pelo validador. O GitHub Actions roda tudo a cada push.
+São 45 testes que rodam sem internet nem credencial, porque usam o Google Sheets simulado. Eles cobrem as regras de senha, o rate limit, o captcha, as faixas de desvio do orçamento, a janela de edição por perfil, o cache com retry para o erro 429 e fluxos de ponta a ponta: login, permissões, e uma proposta do supervisor aprovada (ou rejeitada) pelo validador. O GitHub Actions roda tudo a cada push.
 
 ## Como o modo demo funciona
 
