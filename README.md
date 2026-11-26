@@ -1,5 +1,7 @@
 # Forecast SST
 
+[![testes](https://github.com/Nicolassousa-jpg/forecast-sst/actions/workflows/tests.yml/badge.svg)](https://github.com/Nicolassousa-jpg/forecast-sst/actions/workflows/tests.yml)
+
 Sistema web para planejar e controlar o orçamento de **Saúde, Segurança e Meio Ambiente (SST)** de uma operação logística com dezenas de unidades (CADs).
 Os supervisores ajustam o forecast mensal de cada categoria de custo. Os gerentes acompanham o cluster, e um validador aprova ou rejeita cada mudança, com auditoria completa.
 
@@ -66,6 +68,15 @@ python app.py
 
 Abra <http://localhost:5000> e escolha um perfil no painel **Modo demonstração** da tela de login. A senha de todas as contas é `demo1234`.
 
+## Testes
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+São 44 testes que rodam sem internet nem credencial, porque usam o Google Sheets simulado. Eles cobrem as regras de senha, o rate limit, o captcha, as faixas de desvio do orçamento, a janela de edição por perfil, o cache com retry para o erro 429 e fluxos de ponta a ponta: login, permissões, e uma proposta do supervisor aprovada (ou rejeitada) pelo validador. O GitHub Actions roda tudo a cada push.
+
 ## Como o modo demo funciona
 
 Com `DEMO_MODE=1`, cada módulo que abriria uma conexão com o Google recebe um cliente simulado ([`demo_sheets.py`](demo_sheets.py)). Ele implementa o mesmo pedaço da API do `gspread` que o app usa (`open_by_key`, `worksheet`, `get_all_values`, `update`, `append_row`, ...) e lê as planilhas de [`demo_data/`](demo_data/).
@@ -81,15 +92,32 @@ Os dados de `demo_data/` preservam o formato das planilhas originais (abas, colu
 ## Estrutura
 
 ```
-app.py               rotas Flask, regras de negócio e Socket.IO
-auth_sheet.py        autenticação (bcrypt, bloqueio, troca de senha)
-sheets.py            acesso às planilhas
-cache.py             cache, aquecimento e refresh em background
-reporte_custos.py    reporte mensal de custos por unidade
-heatmap_cluster.py   heatmap de orçamento × realizado por cluster
-demo_sheets.py       Google Sheets simulado (modo demo)
-demo_data/           planilhas fictícias (.json.gz)
-templates/, static/  front-end
+app.py                      entrada local: create_app() + socketio.run()
+wsgi.py                     entrada de produção (gunicorn)
+forecast_sst/
+├── __init__.py             create_app(): configura o Flask e registra os blueprints
+├── config.py               variáveis de ambiente (.env) e modo demo
+├── extensions.py           socketio e logger compartilhados
+├── hooks.py                modo manutenção, páginas de erro
+├── bootstrap.py            aquece o cache e inicia o refresh em background
+├── auth/decorators.py      login_required e role_required
+├── blueprints/             rotas HTTP, só entrada e saída
+│   ├── paginas.py          /, /dashboard, /validador, /desenvolvedor
+│   ├── auth.py             login, sessão, troca de senha, esqueci minha senha
+│   ├── forecast.py         forecast, janela de edição, aprovações, auditoria, gastos
+│   ├── reporte.py          reporte de custos e heatmap
+│   ├── notificacoes.py     notificações e eventos do Socket.IO
+│   └── dev.py              painel técnico
+└── services/               regras de negócio e leitura das planilhas
+    ├── forecast.py, orcamento.py, sap.py, janela.py, desvio.py
+    └── notificacoes.py, usuarios.py, backups.py, comum.py
+auth_sheet.py               autenticação (bcrypt, bloqueio, histórico de senhas)
+sheets.py, cache.py         acesso às planilhas, cache e retry
+reporte_custos.py           reporte mensal de custos por unidade
+heatmap_cluster.py          heatmap de orçamento × realizado por cluster
+demo_sheets.py, demo_data/  Google Sheets simulado e planilhas fictícias
+tests/                      pytest
+templates/, static/         front-end
 ```
 
 ## O que eu aprendi
@@ -97,6 +125,7 @@ templates/, static/  front-end
 - **A cota da API do Google é o gargalo.** Com dezenas de usuários abrindo o dashboard ao mesmo tempo, as leituras diretas estouravam o limite de requisições (erro 429). A solução foi uma camada de cache com TTL, aquecida no startup e renovada em background, mais retry com backoff exponencial. Também troquei várias leituras por uma só em lote (`values_batch_get`).
 - **Planilha não é banco de dados, mas dá para tratá-la como um.** As abas mudam de layout com o tempo. Por isso os leitores procuram o cabeçalho e as colunas pelo nome, não pela posição, e ignoram linhas totalizadoras.
 - **Tempo real muda o fluxo de trabalho.** Antes, o validador precisava atualizar a página para ver pedidos novos. Com Socket.IO, cada perfil entra em uma "sala" e recebe só os eventos que lhe dizem respeito.
+- **Um arquivo de 6 mil linhas não escala.** O sistema começou com tudo em um `app.py`. Separei as rotas em blueprints e as regras em `services/`, com uma fábrica `create_app()`. Isso deixou o código testável: os testes criam o app sem servidor e sem planilha real.
 - **Segurança começa simples.** Senhas com bcrypt, bloqueio após tentativas, rate limit por IP e captcha no "esqueci minha senha" cobrem os ataques mais comuns sem depender de serviço externo.
 
 ## Modo real
