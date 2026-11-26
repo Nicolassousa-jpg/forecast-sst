@@ -1,272 +1,136 @@
-﻿# ==========================================
-# ASYNC MODE -- MONKEY PATCH PRIMEIRO DE TUDO
-# (precisa ser antes de qualquer import de socket/ssl/requests/google-auth)
-# ==========================================
+"""
+Ponto de entrada local: python app.py
+
+Em produção o servidor usa o wsgi.py. A aplicação em si mora no pacote forecast_sst/.
+"""
+# O monkey patch do gevent/eventlet precisa vir antes de qualquer import de rede.
 import os
 
-_ASYNC_MODE = os.environ.get("SOCKETIO_ASYNC_MODE", "gevent").strip().lower()
-
-if _ASYNC_MODE == "gevent":
+_ASYNC = os.environ.get("SOCKETIO_ASYNC_MODE", "gevent").strip().lower()
+if _ASYNC == "gevent":
     from gevent import monkey
     monkey.patch_all()
-elif _ASYNC_MODE == "eventlet":
+elif _ASYNC == "eventlet":
     import eventlet
     eventlet.monkey_patch()
 
-# ==========================================
-# IMPORTS
-# ==========================================
-from dotenv import load_dotenv  # type: ignore
-load_dotenv()
-from demo_sheets import is_demo, apply_demo_env
-if is_demo():
-    apply_demo_env()
+from forecast_sst import config, create_app  # noqa: E402
+import json
+import os
+import re
+import threading
+import time
+import traceback as _tb
+from concurrent.futures import as_completed, ThreadPoolExecutor
+from datetime import datetime, datetime as _dt, timedelta
+
+import gspread
+from flask import (
+    current_app,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    session,
+    url_for,
+)
+from flask_socketio import emit, join_room
 
 import auth_sheet
-import re
-import unicodedata
-from cache import cached, invalidate, stats as cache_stats, warm, start_background_refresher, sheets_retry
-import json
-import logging
-from logging.handlers import RotatingFileHandler
-import threading
-import traceback as _tb
-from datetime import datetime, timedelta
-from functools import wraps
-import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime as _dt
-import gspread
-from heatmap_cluster import calcular_heatmap, invalidar_cache_heatmap
-
-# Y?. Esqueci minha senha
-from rate_limit import check_rate_limit, register_attempt
+from auth_sheet import ALLOWED_EMAIL_DOMAIN, listar_todos_cads, solicitar_reset_senha
+from cache import cached, invalidate, sheets_retry, stats as cache_stats
 from captcha import generate_captcha, verify_captcha
-from auth_sheet import (
-    solicitar_reset_senha,
-    listar_todos_cads,
-    ALLOWED_EMAIL_DOMAIN,
-)
-
-from flask import Flask, render_template, request, jsonify, send_file, session, redirect, url_for
-from flask_socketio import SocketIO, join_room, emit
-import auth_sheet 
-
-from sheets import (
-    get_reporte_spreadsheet,
-    get_users_spreadsheet,
-    get_forecast_spreadsheet,
-    get_orcamento_spreadsheet,
-    get_sap_spreadsheet,
-    get_heatmap_spreadsheet,   # 🆕
-    get_ws_users,
-    get_ws_forecast,
-    get_ws_orcamento,
-    get_ws_sap,
-    get_ws_reporte,
-    get_ws_heatmap,            # 🆕
-    ws_get_all_records,
-    ws_get_all_values,
-    ensure_system_sheets,
-    get_cluster_map,
-)
-
-# ═══════════════════════════════════════════════════════════════════════════
-# IMPORTS REPORTE DE CUSTOS
-# ═══════════════════════════════════════════════════════════════════════════
-
+from demo_sheets import is_demo
+from heatmap_cluster import calcular_heatmap, invalidar_cache_heatmap
+from rate_limit import check_rate_limit, register_attempt
 from reporte_custos import (
-    listar_abas_disponiveis,
-    ler_reporte_cad,
+    _parse_valor_br,
+    gravar_realizado,
+    invalidar_cache_budget,
+    invalidar_cache_reporte,
     ler_budget,
     ler_projetado_nacional,
-    gravar_realizado,
-    invalidar_cache_reporte,
-    invalidar_cache_budget,
-    SUBCATEGORIAS,
+    ler_reporte_cad,
+    listar_abas_disponiveis,
     MESES,
-    _parse_valor_br
+    SUBCATEGORIAS,
+)
+from sheets import (
+    get_forecast_spreadsheet,
+    get_users_spreadsheet,
+    get_ws_forecast,
+    ws_get_all_records,
+    ws_get_all_values,
 )
 
-#===================================================
-# HEAT MAP (meses)
-#===================================================
-MESES_ORDEM = ['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ']
-
-# ==========================================
-# DEBUG / AMBIENTE
-# ==========================================
-DEBUG_MODE = os.environ.get("FLASK_DEBUG", "false").lower() in ("true", "1", "yes")
-
-# ==========================================
-# LOGGING
-# ==========================================
-BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-LOG_DIR = os.environ.get("LOG_DIR", os.path.join(BASE_DIR, "logs"))
-os.makedirs(LOG_DIR, exist_ok=True)
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.StreamHandler(),
-        RotatingFileHandler(
-            os.path.join(LOG_DIR, "app.log"),
-            maxBytes=2_000_000,
-            backupCount=5,
-            encoding="utf-8",
-        ),
-    ],
+from forecast_sst.auth.decorators import login_required, role_required
+from forecast_sst.bootstrap import bootstrap
+from forecast_sst.config import _ASYNC_MODE, MESES_ORDEM
+from forecast_sst.extensions import logger, socketio
+from forecast_sst.services.backups import (
+    _build_metadata,
+    _criar_snapshot_interno,
+    _ensure_backups_sheet,
+    _ler_snapshot,
 )
-logger = logging.getLogger("forecast_sst")
-logger.info(f"Async mode ativo: {_ASYNC_MODE}")
-
-# ==========================================
-# APP & SECURITY CONFIG
-# ==========================================
-app = Flask(__name__)
-
-# ============================================================
-# ENCODING UTF-8 - Garante acentos corretos em JSON e console
-# ============================================================
-app.config['JSON_AS_ASCII'] = False              # Flask < 2.3
-app.config['JSONIFY_PRETTYPRINT_REGULAR'] = False
-app.json.ensure_ascii = False                    # Flask >= 2.3
-
-SECRET_KEY = os.environ.get("SECRET_KEY")
-if not SECRET_KEY:
-    import secrets
-    SECRET_KEY = secrets.token_hex(32)
-    if DEBUG_MODE:
-        logger.warning("SECRET_KEY ausente -- gerada efêmera (DEBUG).")
-    else:
-        logger.error("SECRET_KEY não definida! Usando chave efêmera (sessões resetam a cada restart).")
-
-app.secret_key = SECRET_KEY
-app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-# HTTPS em produção; no modo demo local (http://localhost) o cookie precisa funcionar sem HTTPS.
-_cookie_secure_env = os.environ.get("SESSION_COOKIE_SECURE", "").strip().lower()
-app.config["SESSION_COOKIE_SECURE"] = (
-    _cookie_secure_env in ("1", "true", "yes") if _cookie_secure_env
-    else not (DEBUG_MODE or is_demo())
+from forecast_sst.services.comum import (
+    _col_letter,
+    _find_row_by_value,
+    _get_client_ip,
+    _norm_email,
+    _norm_str,
+    CLUSTER_SHEET_MAP,
+    forecast_lock,
+    gerar_id_unico,
+    get_cad_to_cluster,
+    get_cluster_sheet_map,
+    normalizar_cad,
+    parse_float_secure,
+    PERFIL_TO_NIVEL,
+    REPORTE_CLUSTER_CADS,
+    users_lock,
 )
-
-DEFAULT_PASSWORD = os.environ.get("DEFAULT_PASSWORD", "")
-
-# ==========================================
-# SOCKET.IO -- CORS para Render + localhost
-# ==========================================
-_DEFAULT_CORS = (
-    "http://127.0.0.1:5000,"
-    "http://localhost:5000,"
-    "https://forecast-jk57.onrender.com"
+from forecast_sst.services.desvio import carregar_config_desvio
+from forecast_sst.services.forecast import (
+    _detect_header_idx,
+    _filtrar_orc_det,
+    _find_row_index_by_id,
+    _ler_gastos_reais_full,
+    _ler_logs_auditoria_full,
+    _update_cells_by_header,
+    encontrar_nome_real_da_aba,
+    ler_planilha_forecast_por_aba,
 )
-SOCKETIO_CORS = os.environ.get("SOCKETIO_CORS", _DEFAULT_CORS)
-
-if SOCKETIO_CORS.strip() == "*":
-    cors_list = "*"
-else:
-    cors_list = [o.strip() for o in SOCKETIO_CORS.split(",") if o.strip()]
-
-socketio = SocketIO(
-    app,
-    async_mode=_ASYNC_MODE,
-    cors_allowed_origins=cors_list,
-    logger=False,
-    engineio_logger=False,
-    transports=['websocket', 'polling'],
+from forecast_sst.services.janela import (
+    is_maintenance_mode,
+    janela_aberta_para,
+    ler_janela_edicao,
+    salvar_janela_edicao,
 )
+from forecast_sst.services.notificacoes import (
+    active_connections,
+    emit_notification_to_role,
+    emit_notification_to_user,
+    emit_pending_queue_update,
+    enviar_notificacao_operador,
+    room_for_email,
+    room_for_role,
+)
+from forecast_sst.services.orcamento import (
+    ler_aba_orcamento,
+    ler_aba_realizado,
+    ler_orcamento_anual_oficial,
+    ler_orcamento_detalhado,
+    ler_ultima_atualizacao_orcamento,
+)
+from forecast_sst.services.sap import ler_aba_forecast_sap, MESES_FORECAST_SAP
+from forecast_sst.services.usuarios import _usuarios_por_email, carregar_usuarios_base
+
+app = create_app()
 
 
-
-
-
-# ==========================================
-# 🎯 CONFIGURAÇÃO DE DESVIO DE ORÇAMENTO
-# ==========================================
-
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=60, key_prefix="config_desvio", stale_ttl_seconds=180)
-def carregar_config_desvio():
-    """
-    Le a aba 'config_desvio' da planilha de forecast.
-    Retorna dict: { margem_amarelo, margem_vermelho, atualizado_por, atualizado_em }
-    """
-    padrao = {
-        "margem_amarelo": 3.0,
-        "margem_vermelho": 10.0,
-        "atualizado_por": "",
-        "atualizado_em": "",
-    }
-
-    try:
-        ss = get_forecast_spreadsheet()
-        try:
-            ws = ss.worksheet("config_desvio")
-        except gspread.WorksheetNotFound:
-            logger.warning("Aba 'config_desvio' nao encontrada. Usando valores padrao.")
-            return padrao
-
-        registros = ws.get_all_values()
-        config = dict(padrao)
-        for row in registros:
-            if len(row) < 2:
-                continue
-            chave = str(row[0]).strip().lower()
-            valor = str(row[1]).strip()
-            if chave in ("margem_amarelo", "margem_vermelho"):
-                try:
-                    config[chave] = float(valor.replace(",", "."))
-                except (ValueError, TypeError):
-                    pass
-            elif chave in ("atualizado_por", "atualizado_em"):
-                config[chave] = valor
-        return config
-
-    except Exception as e:
-        logger.error(f"Erro ao carregar config_desvio: {e}")
-        return padrao
-
-
-def calcular_desvio(forecast, orcamento, margens=None):
-    """
-    Calcula o desvio percentual entre forecast e orcamento.
-    Retorna: { pct, faixa, diff, sem_orcamento? }
-        faixa: 'verde' | 'amarelo' | 'vermelho'
-    """
-    if margens is None:
-        margens = carregar_config_desvio()
-
-    try:
-        f = float(forecast or 0)
-        o = float(orcamento or 0)
-    except (ValueError, TypeError):
-        return {"pct": 0.0, "faixa": "verde", "diff": 0.0}
-
-    if o == 0:
-        return {"pct": 0.0, "faixa": "verde", "diff": f, "sem_orcamento": True}
-
-    diff = f - o
-    pct = (diff / o) * 100.0
-    abs_pct = abs(pct)
-
-    margem_amarelo = margens.get("margem_amarelo", 3.0)
-    margem_vermelho = margens.get("margem_vermelho", 10.0)
-
-    if abs_pct <= margem_amarelo:
-        faixa = "verde"
-    elif abs_pct <= margem_vermelho:
-        faixa = "amarelo"
-    else:
-        faixa = "vermelho"
-
-    return {
-        "pct": round(pct, 2),
-        "faixa": faixa,
-        "diff": round(diff, 2),
-    }
+# Rotas ainda não movidas para um blueprint
 
 
 @app.route("/api/config-desvio", methods=["GET"])
@@ -390,77 +254,6 @@ def dev_maintenance_disable():
     except Exception as e:
         return jsonify({"success": False, "message": str(e)}), 500
 
-
-# ==========================================
-# LOCKS
-# ==========================================
-forecast_lock = threading.RLock()
-users_lock = threading.RLock()
-
-# ==========================================
-# CONSTANTES DE DOMÍNIO
-# ==========================================
-
-REPORTE_CLUSTER_CADS = {
-    "Capital + Leste":       ["TX01","NP18","NP38","NP56","NP54","NP45","NP24","NP03","NP01","NP30","NP48"],
-    "Capital + Sul":       ["NP44","NP07","NP51","NP28","NP31","PX04","SZ03"],
-    "Especialidades":      ["DV01","DV05","NP55","NP33","NP49","NP11","NP26"],
-    "Litoral":       ["VB04","VB03","PQ03","RZ04"],
-    "Centro-Oeste":               ["MZ09","MZ07","MZ06","MZ03"],
-    "Metros e novas unidades":["VE01","NP24","NP03","NP31","DV04","NP01","NP30","NP48","NP26",
-                            "DV02","RW01","RW03","NP09"],
-}
-
-CLUSTER_SHEET_MAP = {
-    "Especialidades": "Cluster Especialidades ",
-    "Capital + Leste": "Capital + Leste",
-    "Capital + Sul": "Capital + Sul",
-    "Metros e novas unidades": "Metros e novas unidades",
-    "Litoral": "Cluster Litoral",
-    "Centro-Oeste": "Centro-Oeste",
-}
-
-SYSTEM_SHEETS = {"Logs_Auditoria", "Solicitacoes_Pendentes", "Notificacoes", "Gastos_Reais"}
-
-# ✅ Carrega mapeamento dinâmico de clusters da planilha
-@cached(ttl_seconds=300, key_prefix="cluster_map", stale_ttl_seconds=600)
-def _carregar_cluster_map_dinamico():
-    # 🔧 Usa somente o CLUSTER_SHEET_MAP estático como fonte de verdade
-    logger.info(f"[CLUSTER_MAP] Usando estático: {len(CLUSTER_SHEET_MAP)} clusters")
-    return CLUSTER_SHEET_MAP, {}
-
-def get_cluster_sheet_map():
-    csm, _ = _carregar_cluster_map_dinamico()
-    return csm
-
-def get_cad_to_cluster():
-    _, c2c = _carregar_cluster_map_dinamico()
-    return c2c
-
-# ==========================================
-# DECORATORS
-# ==========================================
-def login_required(f):
-    @wraps(f)
-    def wrapper(*args, **kwargs):
-        if "user" not in session:
-            return jsonify({"error": "Não autorizado"}), 401
-        return f(*args, **kwargs)
-    return wrapper
-
-
-def role_required(*roles):
-    def decorator(f):
-        @wraps(f)
-        def wrapper(*args, **kwargs):
-            if "user" not in session:
-                return jsonify({"error": "Não autorizado"}), 401
-            if session["user"].get("nivel") not in roles:
-                return jsonify({"error": "Acesso negado"}), 403
-            return f(*args, **kwargs)
-        return wrapper
-    return decorator
-
 # ==========================================
 # HELPERS (HEATMAP)
 # ==========================================
@@ -495,158 +288,6 @@ def api_heatmap_invalidar():
         return jsonify({'error': 'Acesso negado'}), 403
     invalidar_cache_heatmap()
     return jsonify({'ok': True, 'message': 'Cache invalidado'})
-
-# ============================================================
-# JANELA DE EDICAO DO FORECAST
-# Movido pra DEPOIS de login_required/role_required (forward ref)
-# ============================================================
-CONFIG_SISTEMA_ABA ="CONFIG_SISTEMA"
-
-_janela_cache = {"data": None, "ts": 0}
-_JANELA_TTL = 30 #segundos 
-
-
-active_connections = {}
-
-# ==========================================================================
-# Y> MODO MANUTENCAO
-# ==========================================================================
-def is_maintenance_mode() -> bool:
-    """Retorna True se o sistema está em modo manutenção."""
-    if os.environ.get("MAINTENANCE_MODE", "0") == "1":
-        return True
-    if os.path.exists(".maintenance"):
-        return True
-    return False
-
-
-_MAINTENANCE_WHITELIST_PREFIXES = (
-    "/static",
-    "/favicon.ico",
-    "/api/dev/maintenance",
-)
-
-
-def _get_ws_config():
-    """Pega a aba CONFIG_SISTEMA da planilha principal."""
-    return get_ws_forecast(CONFIG_SISTEMA_ABA)  # reusa o helper do sheets.py
-
-
-def ler_janela_edicao(force_refresh=False) -> dict:
-    """
-    Lê o estado da janela de edição.
-    Retorna:
-      {
-        "aberta": bool,           # True se está liberado pra editar agora
-        "inicio": str|None,       # ISO datetime
-        "fim": str|None,
-        "mensagem": str,
-        "atualizado_por": str,
-        "atualizado_em": str,
-        "status": "ABERTA"|"FECHADA"|"AGENDADA",
-        "motivo": str             # explicação humana
-      }
-    """
-    import time
-    now_ts = time.time()
-    if not force_refresh and _janela_cache["data"] and (now_ts - _janela_cache["ts"]) < _JANELA_TTL:
-        return _janela_cache["data"]
-
-    try:
-        ws = _get_ws_config()
-        values = ws_get_all_values(ws)
-    except Exception as e:
-        logger.warning(f"[janela] Aba CONFIG_SISTEMA não encontrada: {e}")
-        return {"aberta": True, "inicio": None, "fim": None, "mensagem": "",
-                "atualizado_por": "", "atualizado_em": "", "status": "ABERTA",
-                "motivo": "Sem configuração -- janela aberta por padrão"}
-
-    cfg = {}
-    for row in values:
-        if len(row) >= 2:
-            cfg[str(row[0]).strip()] = str(row[1]).strip()
-
-    inicio = cfg.get("janela_inicio", "")
-    fim = cfg.get("janela_fim", "")
-    mensagem = cfg.get("janela_mensagem", "")
-    atualizado_por = cfg.get("janela_atualizado_por", "")
-    atualizado_em = cfg.get("janela_atualizado_em", "")
-
-    # Sem configuração -> aberta
-    if not inicio and not fim:
-        result = {"aberta": True, "inicio": None, "fim": None, "mensagem": mensagem,
-                  "atualizado_por": atualizado_por, "atualizado_em": atualizado_em,
-                  "status": "ABERTA", "motivo": "Janela aberta (sem datas configuradas)"}
-        _janela_cache["data"] = result
-        _janela_cache["ts"] = now_ts
-        return result
-
-    try:
-        dt_inicio = _dt.fromisoformat(inicio) if inicio else None
-        dt_fim = _dt.fromisoformat(fim) if fim else None
-    except Exception as e:
-        logger.error(f"[janela] datas inválidas: inicio={inicio!r} fim={fim!r}: {e}")
-        result = {"aberta": True, "inicio": inicio, "fim": fim, "mensagem": mensagem,
-                  "atualizado_por": atualizado_por, "atualizado_em": atualizado_em,
-                  "status": "ABERTA", "motivo": "Datas inválidas -- fallback aberto"}
-        _janela_cache["data"] = result
-        _janela_cache["ts"] = now_ts
-        return result
-
-    agora = _dt.now()
-    if dt_inicio and agora < dt_inicio:
-        status, aberta, motivo = "AGENDADA", False, f"Janela abre em {dt_inicio.strftime('%d/%m/%Y %H:%M')}"
-    elif dt_fim and agora > dt_fim:
-        status, aberta, motivo = "FECHADA", False, f"Janela fechou em {dt_fim.strftime('%d/%m/%Y %H:%M')}"
-    else:
-        status, aberta, motivo = "ABERTA", True, "Janela aberta"
-
-    result = {
-        "aberta": aberta, "inicio": inicio, "fim": fim, "mensagem": mensagem,
-        "atualizado_por": atualizado_por, "atualizado_em": atualizado_em,
-        "status": status, "motivo": motivo,
-    }
-    _janela_cache["data"] = result
-    _janela_cache["ts"] = now_ts
-    return result
-
-
-def salvar_janela_edicao(inicio: str, fim: str, mensagem: str, usuario_email: str) -> dict:
-    """Salva a configuração da janela na aba CONFIG_SISTEMA."""
-    ws = _get_ws_config()
-    values = ws_get_all_values(ws)
-
-    cfg = {}
-    for i, row in enumerate(values):
-        if len(row) >= 1:
-            cfg[str(row[0]).strip()] = i  # guarda índice (0-based)
-
-    agora_iso = _dt.now().isoformat(timespec="seconds")
-
-    def _upsert(chave, valor):
-        valor = str(valor or "")
-        if chave in cfg:
-            ws.update_cell(cfg[chave] + 1, 2, valor)
-        else:
-            ws.append_row([chave, valor])
-
-    _upsert("janela_inicio", inicio or "")
-    _upsert("janela_fim", fim or "")
-    _upsert("janela_mensagem", mensagem or "")
-    _upsert("janela_atualizado_por", usuario_email)
-    _upsert("janela_atualizado_em", agora_iso)
-
-    _janela_cache["data"] = None  # invalida cache
-    _janela_cache["ts"] = 0
-    return ler_janela_edicao(force_refresh=True)
-
-
-def janela_aberta_para(role: str) -> bool:
-    """Validador e Desenvolvedor SEMPRE podem editar. Supervisor só com janela aberta."""
-    role = (role or "").strip()
-    if role in ("Validador", "Desenvolvedor"):
-        return True
-    return ler_janela_edicao().get("aberta", True)
 
 @app.route("/api/janela-edicao", methods=["GET"])
 @login_required
@@ -699,197 +340,6 @@ def api_janela_fechar_agora():
     resultado = salvar_janela_edicao(passado, passado, "Janela fechada manualmente", user_email)
     return jsonify({"ok": True, "janela": resultado})
 
-
-@app.before_request
-def _maintenance_gate():
-    """Bloqueia TUDO se MAINTENANCE_MODE estiver ativo, exceto whitelist."""
-    if not is_maintenance_mode():
-        return
-
-    path = request.path or ""
-
-    for allowed in _MAINTENANCE_WHITELIST_PREFIXES:
-        if path.startswith(allowed):
-            return
-
-    if "user" in session:
-        session.clear()
-
-    if path.startswith("/api/") or request.is_json:
-        return jsonify({
-            "success": False,
-            "error": "maintenance_mode",
-            "message": "Y> Sistema fora do ar temporariamente para manutenção. Tente novamente em alguns minutos.",
-        }), 503
-
-    return render_template("maintenance.html"), 503
-
-
-
-
-def parse_float_secure(v) -> float:
-    """
-    Y?Y? Parser BR puro:
-      - Números nativos (int/float) -> retorna direto
-      - Strings -> '.' é milhar (descartado), ',' é decimal
-    """
-    try:
-        if v is None:
-            return 0.0
-        # YZ Números nativos: retorna direto
-        if isinstance(v, (int, float)):
-            return float(v)
-
-        s = str(v).strip()
-        if s == "" or s.lower() == "nan":
-            return 0.0
-
-        s = re.sub(r"[^\d.,\-]", "", s)
-        if s == "" or s == "-":
-            return 0.0
-
-        # Y?Y? BR puro
-        s = s.replace(".", "").replace(",", ".")
-        return float(s)
-    except Exception:
-        return 0.0
-    
-# ==========================================
-# Y?. PARSER ESPECÍFICO PARA A PLANILHA SHE (formato pt-BR sem decimais)
-# ==========================================
-def parse_float_she(s) -> float:
-    """
-    Parser dedicado pra aba SHE da planilha de orçamento.
-    
-    Trata o ponto como SEPARADOR DE MILHAR (formato pt-BR sem decimais):
-      "9.580"       -> 9580.0     (nove mil quinhentos e oitenta)
-      "1.976.204"   -> 1976204.0  (um milhão...)
-      "423.310,38"  -> 423310.38  (com decimal explícito após vírgula)
-      "26.130"      -> 26130.0
-      ""            -> 0.0
-      "-"           -> 0.0
-    """
-    if s is None:
-        return 0.0
-    s = str(s).strip()
-    if not s or s in ("-", "--", "--"):
-        return 0.0
-    
-    # Remove símbolos não-numéricos
-    s = s.replace("R$", "").replace("%", "").strip()
-    
-    # Trata sinal negativo entre parênteses: (1.234) -> -1234
-    negative = False
-    if s.startswith("(") and s.endswith(")"):
-        negative = True
-        s = s[1:-1].strip()
-    
-    # Se tem vírgula -> ela é o decimal, ponto é milhar
-    # Ex: "423.310,38" -> "423310.38"
-    if "," in s:
-        s = s.replace(".", "").replace(",", ".")
-    else:
-        # Sem vírgula -> ponto é SEMPRE milhar (formato pt-BR da SHE)
-        # Ex: "9.580" -> "9580", "1.976.204" -> "1976204"
-        s = s.replace(".", "")
-    
-    try:
-        v = float(s)
-        return -v if negative else v
-    except Exception:
-        return 0.0
-    
-def gerar_id_unico() -> str:
-    """
-    Y?" Gera ID único como STRING prefixada.
-    
-    Formato: 'ID-1824990123456789'
-    
-    Ys Por que prefixar?
-    O Google Sheets, com value_input_option="USER_ENTERED", interpreta
-    números muito grandes (>15 dígitos) como notação científica.
-    Ex: 1824990123456789 -> "1,82499E+15"
-    
-    Prefixar com letras força o Sheets a tratar SEMPRE como texto.
-    
-    Retorna: string tipo "ID-1824990123456789"
-    """
-    import time, random
-    numero = (int(time.time() * 1000) << 10) | random.randint(0, 1023)
-    return f"ID-{numero}"
-
-
-def normalizar_cad(cad_str: str) -> str:
-    cad_clean = str(cad_str).strip().upper()
-    if cad_clean.startswith("BR") and len(cad_clean) > 2:
-        return cad_clean[2:]
-    return cad_clean
-
-
-def _col_letter(n: int) -> str:
-    """Converte índice 1-based para letra de coluna (A, Z, AA, AB...)."""
-    s = ""
-    while n > 0:
-        n, r = divmod(n - 1, 26)
-        s = chr(65 + r) + s
-    return s
-
-
-def room_for_email(email: str) -> str:
-    return f"user:{str(email).strip().lower()}"
-
-
-def room_for_role(role: str) -> str:
-    return f"role:{role}"
-
-
-def emit_notification_to_user(email: str, mensagem: str, tipo: str = "info", extra=None):
-    if not email:
-        return
-    payload = {
-        "email": str(email).strip().lower(),
-        "msg": mensagem,
-        "tipo": tipo,
-        "timestamp": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
-    }
-    if extra:
-        payload.update(extra)
-    room = room_for_email(email)
-    socketio.emit("notification_stream", payload, room=room)
-    logger.debug(f" Notificação enviada para {email} (room={room}): {mensagem}")
-
-
-def emit_notification_to_role(role: str, mensagem: str, tipo: str = "info", extra=None):
-    payload = {
-        "role": role,
-        "msg": mensagem,
-        "tipo": tipo,
-        "timestamp": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
-    }
-    if extra:
-        payload.update(extra)
-    room = room_for_role(role)
-    socketio.emit("notification_stream", payload, room=room)
-    logger.debug(f" Notificação enviada para role={role} (room={room}): {mensagem}")
-
-
-def emit_pending_queue_update():
-    payload = {"timestamp": datetime.now().strftime("%d/%m/%Y %H:%M:%S")}
-    socketio.emit("pending_queue_changed", payload, room=room_for_role("Validador"))
-    socketio.emit("pending_queue_changed", payload, room=room_for_role("Desenvolvedor"))
-
-# ============================================================================
-# Y?. HELPER -- IP do cliente (respeita proxy reverso)
-# ============================================================================
-
-def _get_client_ip():
-    """Retorna o IP real do cliente (considerando proxy/Cloudflare/Nginx)."""
-    # X-Forwarded-For pode ter "ip1, ip2, ip3" -- pega o primeiro
-    xff = request.headers.get("X-Forwarded-For", "")
-    if xff:
-        return xff.split(",")[0].strip()
-    return request.remote_addr or "0.0.0.0"
-
 @app.route("/api/dev/forecast/diag", methods=["GET"])
 @role_required("Desenvolvedor")
 def dev_forecast_diag():
@@ -915,221 +365,6 @@ def dev_forecast_diag():
     except Exception as e:
         out["error"] = str(e)
         return jsonify(out), 200
-
-# ?? stale_ttl alto: a lista de abas muda muito raramente ??????????????????????
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=300, key_prefix="aba_real", stale_ttl_seconds=600)
-def encontrar_nome_real_da_aba(cluster_usuario: str):
-    ss = get_forecast_spreadsheet()
-    abas_reais = [ws.title for ws in ss.worksheets()]
-
-    def _normalizar(s: str) -> str:
-        return (
-            str(s).strip().lower()
-            .replace(" ", "")
-            .replace("cluster", "")
-            .replace("+", "")
-            .replace("á", "a").replace("ã", "a").replace("é", "e")
-            .replace("í", "i").replace("ó", "o")
-        )
-
-    nome_conceitual = get_cluster_sheet_map().get(cluster_usuario, cluster_usuario)
-    norm_procurado = _normalizar(nome_conceitual)
-
-    for aba in abas_reais:
-        if _normalizar(aba) == norm_procurado:
-            return aba
-    for aba in abas_reais:
-        norm_aba = _normalizar(aba)
-        if norm_procurado in norm_aba or norm_aba in norm_procurado:
-            return aba
-    return None
-
-
-def _detect_header_idx(values_2d):
-    for i, row in enumerate(values_2d):
-        up = [str(x).strip().upper() for x in row]
-        if "CAD" in up and ("CATEGORIA" in up or "SUB CATEGORIA" in up):
-            return i
-    return 0
-
-# ?? stale_ttl: serve dado vencido em background enquanto atualiza ?????????????
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=60, key_prefix="forecast_aba", stale_ttl_seconds=120)
-def ler_planilha_forecast_por_aba(nome_aba: str):
-    ws = get_ws_forecast(nome_aba)
-    values = ws_get_all_values(ws)
-    if not values:
-        return [], [], []
-
-    header_idx = _detect_header_idx(values)
-    headers = [str(h).strip() for h in values[header_idx]]
-    data_rows = values[header_idx + 1:]
-
-    def idx_col_exact(name_upper: str):
-        for idx, h in enumerate(headers):
-            if str(h).strip().upper() == name_upper:
-                return idx
-        return None
-
-    idx_cad = idx_col_exact("CAD")
-    if idx_cad is None:
-        return [], [], headers
-
-    idx_sub = None
-    for idx, h in enumerate(headers):
-        hu = str(h).upper()
-        if "SUB" in hu and "CATEG" in hu:
-            idx_sub = idx
-            break
-    if idx_sub is None:
-        return [], [], headers
-
-    idx_end = len(headers)
-    for idx, h in enumerate(headers):
-        if "COMENT" in str(h).upper():
-            idx_end = idx
-            break
-
-    colunas_meses = [
-        h for h in headers[idx_sub + 1: idx_end]
-        if h and not str(h).startswith("Unnamed")
-    ]
-
-    out = []
-    for r in data_rows:
-        if len(r) <= idx_cad:
-            continue
-        cad = str(r[idx_cad]).strip()
-        if not cad:
-            continue
-
-        d = {}
-        for i, h in enumerate(headers):
-            if not h:
-                continue
-            d[h] = r[i] if i < len(r) else ""
-
-        for m in colunas_meses:
-            d[m] = parse_float_secure(d.get(m))
-
-        out.append(d)
-
-    return out, colunas_meses, headers
-
-# ==========================================
-# REALIZADO -- Leitura da aba consolidada
-# ==========================================
-
-# Mapeamento de meses abreviados PT-BR (case-insensitive)
-MESES_ABREVIADOS = {"JAN", "FEV", "MAR", "ABR", "MAI", "JUN",
-                    "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"}
-
-
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=60, key_prefix="realizado", stale_ttl_seconds=120)
-def ler_aba_realizado() -> dict:
-    """
-    Lê a aba 'SHE' da planilha ORCAMENTO_SHEET_ID (orçamento 4+8).
-
-    Estrutura (linha 3 = header):
-      Col E  (idx 4)  = Site          → CAD (ex: NP44)
-      Col O  (idx 14) = Dados         → Categoria
-      Col P  (idx 15) = Classificação → só 'Absoluto'
-      Col AO (idx 40) = 202601        → JAN
-      ...
-      Col AZ (idx 51) = 202608        → AGO
-
-    Retorna apenas meses fechados (JAN → AGO).
-    """
-    COL_MESES = {
-        '202601': 'JAN', '202602': 'FEV', '202603': 'MAR', '202604': 'ABR',
-        '202605': 'MAI', '202606': 'JUN', '202607': 'JUL', '202608': 'AGO',
-    }
-    IGNORAR_DADOS = {'-', 'HC TOTAL', 'SLS OUT', 'TOTAL', ''}
-    IDX_SITE    = 4   # col E
-    IDX_DADOS   = 14  # col O
-    IDX_CLASSIF = 15  # col P
-
-    try:
-        ss = get_orcamento_spreadsheet()
-        ws = ss.worksheet("SHE")
-        linhas = ws_get_all_values(ws)
-
-        if not linhas or len(linhas) < 4:
-            logger.warning("[REALIZADO] Aba SHE vazia ou sem dados.")
-            return {}
-
-        # Linha 3 (índice 2) = header
-        header = [str(c or '').strip() for c in linhas[2]]
-
-        # Detecta índices dos meses pelo header
-        col_mes_idx = {}
-        for i, h in enumerate(header):
-            if h.strip() in COL_MESES:
-                mes = COL_MESES[h.strip()]
-                if mes not in col_mes_idx:  # ✅ só pega a primeira ocorrência
-                    col_mes_idx[mes] = i
-
-        if not col_mes_idx:
-            logger.error("[REALIZADO] Nenhuma coluna de mês detectada no header.")
-            return {}
-
-        logger.info(f"[REALIZADO] Meses detectados: {sorted(col_mes_idx.keys())}")
-
-        realizado = {}
-        processadas = 0
-        ignoradas = 0
-
-        for i, row in enumerate(linhas[3:], start=4):
-            try:
-                site_raw  = str(row[IDX_SITE]    if IDX_SITE    < len(row) else '').strip()
-                dados_raw = str(row[IDX_DADOS]   if IDX_DADOS   < len(row) else '').strip()
-                classif   = str(row[IDX_CLASSIF] if IDX_CLASSIF < len(row) else '').strip()
-
-                if not site_raw or not dados_raw:
-                    ignoradas += 1
-                    continue
-
-                if classif.strip().capitalize() != 'Absoluto':
-                    ignoradas += 1
-                    continue
-
-                if dados_raw.upper() in IGNORAR_DADOS:
-                    ignoradas += 1
-                    continue
-
-                cad = normalizar_cad(site_raw)
-
-                valores_mes = {
-                    mes: parse_float_secure(row[idx]) if idx < len(row) else 0.0
-                    for mes, idx in col_mes_idx.items()
-                }
-
-                chave = f"{cad}__{dados_raw}"
-                if chave in realizado:
-                    for mes, val in valores_mes.items():
-                        realizado[chave][mes] = realizado[chave].get(mes, 0.0) + val
-                else:
-                    realizado[chave] = valores_mes
-
-                processadas += 1
-
-            except Exception as e:
-                ignoradas += 1
-                if ignoradas <= 5:
-                    logger.warning(f"[REALIZADO] Linha {i}: {e}")
-
-        logger.info(
-            f"[REALIZADO] SHE lida: {processadas} linhas válidas, "
-            f"{ignoradas} ignoradas. "
-            f"CADs: {sorted({k.split('__')[0] for k in realizado})}"
-        )
-        return realizado
-
-    except Exception as e:
-        logger.error(f"[REALIZADO] Erro ao ler aba SHE: {e}")
-        return {}
     
 #==================================
 # REPORTE MENSAL DE CUSTOS
@@ -1541,156 +776,6 @@ def api_reporte_update_volume():
         return jsonify(result), 400
 
     return jsonify(result)
-
-    
-# ==============================================================================
-# Y?. LEITURA DETALHADA DO ORCAMENTO (SHE) -- sem fazer soma
-# ==============================================================================
-
-SHE_MES_HEADERS_FY2026 = {
-    "202601": "JAN", "202602": "FEV", "202603": "MAR",
-    "202604": "ABR", "202605": "MAI", "202606": "JUN",
-    "202607": "JUL", "202608": "AGO", "202609": "SET",
-    "202610": "OUT", "202611": "NOV", "202612": "DEZ",
-}
-
-SHE_LINHAS_TOTALIZADORAS = {
-    "TOTAL", "HC TOTAL", "SIS OUT", "SISOUT",
-}
-
-
-@sheets_retry(max_attempts=3)
-@cached(ttl_seconds=60, key_prefix="ultima_atualizacao_orcamento", stale_ttl_seconds=120)
-def ler_ultima_atualizacao_orcamento() -> dict:
-    """
-    Lê datas de atualização da aba config_atualizacao
-    na planilha HEATMAP_BUDGET_ID.
-
-    Estrutura esperada na aba:
-      A                              | B
-      ultima_atualizacao_orcamento   | 03/09/2026 16:00
-      ultima_atualizacao_forecast    | 03/09/2026 14:30
-      ultima_atualizacao_realizado   | 01/09/2026 09:00
-    """
-    try:
-        ws   = get_ws_heatmap("config_atualizacao")
-        rows = ws.get_all_values()
-        resultado = {}
-        for row in rows:
-            if len(row) < 2:
-                continue
-            chave = str(row[0]).strip()
-            valor = str(row[1]).strip()
-            if chave and valor:
-                resultado[chave] = valor
-        logger.info(f"[ULTIMA_ATUALIZACAO] Lido: {resultado}")
-        return resultado
-    except Exception as e:
-        logger.warning(f"[ULTIMA_ATUALIZACAO] Falha ao ler config_atualizacao: {e}")
-        return {}
-    
-
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=120, key_prefix="orcamento_detalhado", stale_ttl_seconds=300)
-def ler_orcamento_detalhado() -> dict:
-    """
-    YZ Lê a SHE linha-por-linha (por CAD + Categoria) sem fazer NENHUMA soma.
-    """
-    try:
-        ws = get_ws_orcamento("SHE")
-    except Exception as e:
-        logger.warning(f"Aba 'SHE' não encontrada para orçamento detalhado: {e}")
-        return {}
-
-    values = ws_get_all_values(ws)
-    if not values or len(values) < 3:
-        return {}
-
-    header_idx = None
-    for i, row in enumerate(values):
-        up = [str(x).strip().upper() for x in row]
-        if "SITE" in up and "DADOS" in up:
-            header_idx = i
-            break
-
-    if header_idx is None:
-        logger.error("SHE detalhada: header (Site + Dados) não encontrado")
-        return {}
-
-    headers = [str(h).strip() for h in values[header_idx]]
-
-    try:
-        idx_site = next(i for i, h in enumerate(headers) if h.upper() == "SITE")
-        idx_dados = next(i for i, h in enumerate(headers) if h.upper() == "DADOS")
-    except StopIteration:
-        logger.error("SHE detalhada: colunas 'Site' ou 'Dados' não encontradas")
-        return {}
-
-    mes_cols: dict = {}
-    for i, h in enumerate(headers):
-        h_clean = str(h).strip()
-        if h_clean in SHE_MES_HEADERS_FY2026 and SHE_MES_HEADERS_FY2026[h_clean] not in mes_cols:
-            mes_cols[SHE_MES_HEADERS_FY2026[h_clean]] = i
-
-    idx_fy = None
-    for i, h in enumerate(headers):
-        if str(h).strip().upper() in ("FY2026", "FY26"):
-            idx_fy = i
-            break
-
-    if not mes_cols:
-        logger.error("SHE detalhada: nenhuma coluna mensal (202601-202612) encontrada")
-        return {}
-
-    if idx_fy is None:
-        logger.warning("SHE detalhada: coluna FY2026 (Acumulado) não encontrada")
-
-    logger.info(
-        f"SHE detalhada: header linha {header_idx + 1}, "
-        f"Site=col{idx_site + 1}, Dados=col{idx_dados + 1}, "
-        f"meses={len(mes_cols)}, FY=col{idx_fy + 1 if idx_fy else 'N/A'}"
-    )
-
-    resultado: dict = {}
-    linhas_ignoradas = 0
-    linhas_processadas = 0
-
-    for row in values[header_idx + 1:]:
-        if len(row) <= max(idx_site, idx_dados):
-            continue
-
-        cad = str(row[idx_site]).strip()
-        categoria = str(row[idx_dados]).strip()
-
-        if not cad or not categoria:
-            continue
-
-        if categoria.upper() in SHE_LINHAS_TOTALIZADORAS:
-            linhas_ignoradas += 1
-            continue
-
-        valores_mes: dict = {}
-        for nome_mes, col_idx in mes_cols.items():
-            bruto = row[col_idx] if col_idx < len(row) else ""
-            valores_mes[nome_mes] = parse_float_she(bruto)
-
-        if idx_fy is not None and idx_fy < len(row):
-            valores_mes["ACUMULADO"] = parse_float_she(row[idx_fy])
-        else:
-            valores_mes["ACUMULADO"] = 0.0
-
-        if cad not in resultado:
-            resultado[cad] = {}
-        resultado[cad][categoria] = valores_mes
-        linhas_processadas += 1
-
-    logger.info(
-        f"SHE detalhada: {linhas_processadas} linhas processadas, "
-        f"{linhas_ignoradas} totalizadoras ignoradas, "
-        f"{len(resultado)} CADs únicos"
-    )
-
-    return resultado
         
 # ==========================================
 # /api/dev/realizado-preview -- Endpoint de teste
@@ -1749,382 +834,6 @@ def api_ultima_atualizacao_orcamento():
             "sap":       "", 
             "reporte": "",
         }), 200
-        
-# ==========================================
-# ORCAMENTO 4+8 -- Leitura da aba SHE (planilha externa)
-# ==========================================
-
-MES_NUM_TO_ABR = {
-    "01": "JAN", "02": "FEV", "03": "MAR", "04": "ABR",
-    "05": "MAI", "06": "JUN", "07": "JUL", "08": "AGO",
-    "09": "SET", "10": "OUT", "11": "NOV", "12": "DEZ",
-}
-
-CATEGORIAS_VALIDAS = {
-    "1. Profisionales de Safety",
-    "1. Profisionales de Salud",
-    "2. Equipo de proteccion",
-    "3. Salud",
-    "4. Medio Ambiente",
-    "5. Proteccion de Incendios",
-    "6 .Entrenamientos",
-    "7. Eventos / Campañas",
-    "8. Seguridad",
-    "Outros 710007",
-    "Outros 710013",
-}
-
-
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=120, key_prefix="orcamento", stale_ttl_seconds=300)
-def ler_aba_orcamento() -> dict:
-    """
-    Lê a aba 'SHE' da planilha externa 4+8 (orçamento oficial -- controladoria).
-    """
-    try:
-        ws = get_ws_orcamento("SHE")
-    except Exception as e:
-        logger.warning(f"Aba 'SHE' (orçamento externo) não encontrada: {e}")
-        return {}
-
-    values = ws_get_all_values(ws)
-    if not values or len(values) < 3:
-        return {}
-
-    header_idx = None
-    for i, row in enumerate(values):
-        up = [str(x).strip().upper() for x in row]
-        if "SITE" in up and "DADOS" in up:
-            header_idx = i
-            break
-
-    if header_idx is None:
-        logger.error("Aba 'SHE': header (Site + Dados) não encontrado.")
-        return {}
-
-    headers = [str(h).strip() for h in values[header_idx]]
-    headers_up = [h.upper() for h in headers]
-    data_rows = values[header_idx + 1:]
-
-    logger.info(f"Aba 'SHE': header detectado na linha {header_idx + 1}.")
-
-    try:
-        idx_site = headers_up.index("SITE")
-        idx_dados = headers_up.index("DADOS")
-    except ValueError as e:
-        logger.error(f"Aba 'SHE': colunas obrigatórias ausentes: {e}")
-        return {}
-
-    meses_por_ano = {}
-
-    for i, h in enumerate(headers):
-        h_clean = str(h).strip()
-        if len(h_clean) == 6 and h_clean.isdigit():
-            ano = h_clean[:4]
-            mes_num = h_clean[4:]
-            if mes_num in MES_NUM_TO_ABR:
-                mes_abr = MES_NUM_TO_ABR[mes_num]
-                meses_por_ano.setdefault(ano, {})[mes_abr] = i
-
-    if not meses_por_ano:
-        logger.warning("Aba 'SHE': nenhuma coluna de mês detectada.")
-        return {}
-
-    logger.info(
-        f"Aba 'SHE': anos detectados = {sorted(meses_por_ano.keys())}, "
-        f"meses por ano = {[(a, len(m)) for a, m in meses_por_ano.items()]}"
-    )
-
-    orcamento = {}
-    linhas_processadas = 0
-    linhas_ignoradas = 0
-    cads_detectados = set()
-
-    for r in data_rows:
-        if len(r) <= max(idx_site, idx_dados):
-            linhas_ignoradas += 1
-            continue
-
-        site_raw = str(r[idx_site]).strip()
-        dados_raw = str(r[idx_dados]).strip()
-
-        if not site_raw or not dados_raw:
-            linhas_ignoradas += 1
-            continue
-
-        if dados_raw not in CATEGORIAS_VALIDAS:
-            linhas_ignoradas += 1
-            continue
-
-        cad_norm = normalizar_cad(site_raw)
-        if not cad_norm or cad_norm.upper() in ("BRASIL", "TOTAL"):
-            linhas_ignoradas += 1
-            continue
-
-        cads_detectados.add(cad_norm)
-        key = f"{cad_norm}__{dados_raw}"
-
-        valores_por_ano = {}
-        for ano, mes_cols in meses_por_ano.items():
-            valores_mes = {}
-            for mes, col_idx in mes_cols.items():
-                if col_idx < len(r):
-                    valores_mes[mes] = parse_float_secure(r[col_idx])
-                else:
-                    valores_mes[mes] = 0.0
-            valores_por_ano[ano] = valores_mes
-
-        if key in orcamento:
-            for ano, valores_mes in valores_por_ano.items():
-                if ano in orcamento[key]:
-                    for mes, val in valores_mes.items():
-                        orcamento[key][ano][mes] = orcamento[key][ano].get(mes, 0.0) + val
-                else:
-                    orcamento[key][ano] = valores_mes
-        else:
-            orcamento[key] = valores_por_ano
-
-        linhas_processadas += 1
-
-    logger.info(
-        f"Orçamento (SHE) lido: {linhas_processadas} linhas processadas, "
-        f"{linhas_ignoradas} ignoradas. "
-        f"CADs detectados: {len(cads_detectados)}"
-    )
-    return orcamento
-
-
-# ==========================================================================
-# 📊 FORECAST SAP — Comparação com dados do ERP
-# ==========================================================================
-
-MESES_FORECAST_SAP = ["JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
-
-
-def _parse_categoria_sap(raw: str):
-    """
-    Extrai tipo (Forecast/SAP) e sub-categoria de textos como:
-      "FORECAST EPI"    -> ("Forecast", "EPI")
-      "SAP EPI"         -> ("SAP", "EPI")
-      "FORECAST 710013" -> ("Forecast", "710013")
-      "SAP 710013"      -> ("SAP", "710013")
-    """
-    s = str(raw or "").strip()
-    if not s:
-        return ("", "")
-    upper = s.upper()
-    if upper.startswith("FORECAST "):
-        return ("Forecast", s[len("FORECAST "):].strip())
-    if upper.startswith("SAP "):
-        return ("SAP", s[len("SAP "):].strip())
-    return ("", s)
-
-
-# Mapeamento conta → categoria SAP
-_SAP_CONTA_CATEGORIA = {
-    "710007":     "EPI",
-    "5305020003": "EPI",
-    "710013":     "710013",
-    "5305020037": "710013",
-}
-
-def _limpar_cad_sap(valor: str) -> str:
-    """'0I_BRNP09' → 'NP09'  |  '0I_NP45' → 'NP45'  |  'BRVB04' → 'VB04'"""
-    import re
-    cad = str(valor or "").strip()
-    cad = re.sub(r"^0I_", "", cad)
-    cad = re.sub(r"^BR",  "", cad)
-    return cad.upper()
-
-def _extrair_conta_sap(cc_razao: str) -> str | None:
-    """Busca conta alvo dentro do campo CC Razão (busca parcial)."""
-    texto = str(cc_razao or "").strip()
-    for conta in _SAP_CONTA_CATEGORIA:
-        if conta in texto:
-            return conta
-    return None
-
-def _parse_mes_sap(data_val) -> int | None:
-    """Extrai número do mês de datetime, 'dd/mm/yyyy' ou 'yyyy-mm-dd'."""
-    import re
-    if data_val is None or data_val == "":
-        return None
-    if hasattr(data_val, "month"):
-        return data_val.month
-    s = str(data_val).strip()
-    m = re.match(r"\d{1,2}/(\d{1,2})/\d{4}", s)
-    if m:
-        return int(m.group(1))
-    m = re.match(r"\d{4}-(\d{2})-\d{2}", s)
-    if m:
-        return int(m.group(1))
-    return None
-
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=1800, key_prefix="forecast_sap", stale_ttl_seconds=3600)
-def ler_aba_forecast_sap():
-    """
-    Lê a aba FORECAST_SAP da planilha principal e retorna estrutura
-    compatível com o frontend.
-
-    Estrutura esperada da aba (colunas):
-      A = CAD
-      B = CATEGORIA  (ex: "FORECAST EPI", "SAP EPI REALIZADO", "SAP EPI A REALIZAR",
-                           "FORECAST 710013", "SAP 710013 REALIZADO", "SAP 710013 A REALIZAR")
-      C = JUL
-      D = AGO
-      E = SET
-      F = OUT
-      G = NOV
-      H = DEZ
-      I = VARIAÇÃO R$   (ignorado aqui — calculado no frontend)
-      J = VARIAÇÃO %    (ignorado aqui — calculado no frontend)
-
-    Retorna:
-    {
-      "cads": ["VB04", ...],
-      "sub_categorias": ["EPI", "710013"],
-      "meses": ["JUL", "AGO", "SET", "OUT", "NOV", "DEZ"],
-      "por_cad": {
-        "DV05": {
-          "EPI": {
-            "Forecast":    {"JUL": 132023, ...},
-            "SAP":         {"JUL": 241516, ...},
-            "A_REALIZAR":  {"JUL": 36351,  ...},
-          },
-          "710013": {
-            "Forecast":    {"JUL": 357171, ...},
-            "SAP":         {"JUL": 536644, ...},
-            "A_REALIZAR":  {"JUL": 879057, ...},
-          }
-        }
-      }
-    }
-    """
-    from collections import defaultdict
-
-    resultado = {
-        "cads": [],
-        "sub_categorias": ["EPI", "710013"],
-        "meses": MESES_FORECAST_SAP,
-        "por_cad": {},
-    }
-
-    # Mapeamento: texto da coluna CATEGORIA → (sub, tipo_interno)
-    CATEGORIA_MAP = {
-        "FORECAST EPI":         ("EPI",    "Forecast"),
-        "SAP EPI REALIZADO":    ("EPI",    "SAP"),
-        "SAP EPI A REALIZAR":   ("EPI",    "A_REALIZAR"),
-        "FORECAST 710013":      ("710013", "Forecast"),
-        "SAP 710013 REALIZADO": ("710013", "SAP"),
-        "SAP 710013 A REALIZAR":("710013", "A_REALIZAR"),
-    }
-
-    try:
-        ws = get_ws_forecast("FORECAST_SAP")
-        linhas = ws_get_all_values(ws)
-
-        if not linhas or len(linhas) < 2:
-            logger.warning("[FORECAST_SAP] Aba FORECAST_SAP vazia ou sem dados.")
-            return resultado
-
-        # Detecta índices das colunas pelo header
-        header = [str(c or "").strip().upper() for c in linhas[0]]
-
-        def _col(nome, fallback):
-            try:
-                return header.index(nome)
-            except ValueError:
-                logger.warning(f"[FORECAST_SAP] Coluna '{nome}' não encontrada — fallback={fallback}")
-                return fallback
-
-        COL_CAD      = _col("CAD",       0)
-        COL_CATEG    = _col("CATEGORIA", 1)
-        COL_JUL      = _col("JUL",       2)
-        # Os demais meses seguem sequencialmente a partir de JUL
-        # mas vamos mapear todos pelo header pra garantir
-
-        # Monta índice de cada mês
-        col_mes = {}
-        for mes in MESES_FORECAST_SAP:
-            try:
-                col_mes[mes] = header.index(mes)
-            except ValueError:
-                col_mes[mes] = None
-
-        cads_set = set()
-        erros = 0
-        processadas = 0
-
-        # Estrutura intermediária
-        dados = defaultdict(lambda: {
-            "EPI":    {"Forecast": {}, "SAP": {}, "A_REALIZAR": {}},
-            "710013": {"Forecast": {}, "SAP": {}, "A_REALIZAR": {}},
-        })
-
-        for i, row in enumerate(linhas[1:], start=2):
-            try:
-                cad_raw   = str(row[COL_CAD]   if COL_CAD   < len(row) else "").strip()
-                categ_raw = str(row[COL_CATEG]  if COL_CATEG < len(row) else "").strip()
-
-                if not cad_raw or not categ_raw:
-                    continue
-
-                # Normaliza CAD (remove BR prefix se houver)
-                cad = cad_raw.upper().removeprefix("BR")
-
-                # Mapeia categoria
-                categ_up = categ_raw.upper()
-                mapeamento = CATEGORIA_MAP.get(categ_up)
-                if not mapeamento:
-                    # Tenta match parcial (tolerância a espaços extras)
-                    mapeamento = next(
-                        (v for k, v in CATEGORIA_MAP.items() if k in categ_up or categ_up in k),
-                        None
-                    )
-                if not mapeamento:
-                    continue
-
-                sub, tipo = mapeamento
-
-                # Lê valores dos meses
-                for mes in MESES_FORECAST_SAP:
-                    idx = col_mes.get(mes)
-                    if idx is None or idx >= len(row):
-                        val = 0.0
-                    else:
-                        val = parse_float_secure(row[idx])
-                    dados[cad][sub][tipo][mes] = val
-
-                cads_set.add(cad)
-                processadas += 1
-
-            except Exception as e:
-                erros += 1
-                if erros <= 5:
-                    logger.warning(f"[FORECAST_SAP] Linha {i}: {e}")
-
-        # Monta resultado final
-        for cad in sorted(cads_set):
-            resultado["por_cad"][cad] = {}
-            for sub in ["EPI", "710013"]:
-                resultado["por_cad"][cad][sub] = {
-                    "Forecast":   {m: round(dados[cad][sub]["Forecast"].get(m, 0.0), 2)   for m in MESES_FORECAST_SAP},
-                    "SAP":        {m: round(dados[cad][sub]["SAP"].get(m, 0.0), 2)        for m in MESES_FORECAST_SAP},
-                    "A_REALIZAR": {m: round(dados[cad][sub]["A_REALIZAR"].get(m, 0.0), 2) for m in MESES_FORECAST_SAP},
-                }
-
-        resultado["cads"] = sorted(cads_set)
-
-        logger.info(
-            f"[FORECAST_SAP] Lido da aba FORECAST_SAP: {len(resultado['cads'])} CADs, "
-            f"{processadas} linhas válidas, {erros} ignoradas."
-        )
-        return resultado
-
-    except Exception as e:
-        logger.error(f"[FORECAST_SAP] Erro ao ler aba FORECAST_SAP: {e}")
-        return resultado
 
     
 @app.route("/api/forecast-sap", methods=["GET"])
@@ -2195,103 +904,6 @@ def api_get_forecast_sap():
         "por_cad": por_cad_filtrado,
     }
     return jsonify(resposta)
-
-
-
-# ==========================================
-# Y?. LEITURA DO ORCAMENTO ANUAL OFICIAL (linha "Total" -- coluna BE = FY2026)
-# ==========================================
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=120, key_prefix="orcamento_anual", stale_ttl_seconds=300)
-def ler_orcamento_anual_oficial() -> dict:
-    """
-    Lê SOMENTE a linha 'Total' de cada CAD na aba SHE e retorna o valor
-    anual oficial publicado pela controladoria (coluna BE = "FY2026").
-    """
-    try:
-        ws = get_ws_orcamento("SHE")
-    except Exception as e:
-        logger.warning(f"Aba 'SHE' (orçamento anual) não encontrada: {e}")
-        return {}
-
-    values = ws_get_all_values(ws)
-    if not values or len(values) < 3:
-        return {}
-
-    header_idx = None
-    for i, row in enumerate(values):
-        up = [str(x).strip().upper() for x in row]
-        if "SITE" in up and "DADOS" in up:
-            header_idx = i
-            break
-
-    if header_idx is None:
-        logger.error("ler_orcamento_anual_oficial: header não encontrado.")
-        return {}
-
-    headers = [str(h).strip() for h in values[header_idx]]
-    headers_up = [h.upper() for h in headers]
-
-    try:
-        idx_site = headers_up.index("SITE")
-        idx_dados = headers_up.index("DADOS")
-    except ValueError as e:
-        logger.error(f"ler_orcamento_anual_oficial: colunas obrigatórias ausentes: {e}")
-        return {}
-
-    idx_fy = None
-    for i, h in enumerate(headers_up):
-        h_clean = h.replace(" ", "")
-        if h_clean in ("FY2026", "FY26"):
-            idx_fy = i
-            break
-
-    if idx_fy is None:
-        logger.error("ler_orcamento_anual_oficial: coluna FY2026 não encontrada.")
-        return {}
-
-    logger.info(
-        f"ler_orcamento_anual_oficial: header linha {header_idx + 1}, "
-        f"col Site={idx_site}, col Dados={idx_dados}, col FY2026={idx_fy}"
-    )
-
-    data_rows = values[header_idx + 1:]
-    orcamento_anual = {}
-    encontrados = 0
-    ignorados_mlb = 0
-
-    for r in data_rows:
-        if len(r) <= max(idx_site, idx_dados, idx_fy):
-            continue
-
-        site_raw = str(r[idx_site]).strip()
-        dados_raw = str(r[idx_dados]).strip()
-        valor_raw = r[idx_fy] if idx_fy < len(r) else ""
-
-        if dados_raw.lower() != "total":
-            continue
-
-        if not site_raw:
-            continue
-
-        cad_norm = normalizar_cad(site_raw)
-        if not cad_norm:
-            continue
-
-        if cad_norm.upper() == "BRASIL":
-            ignorados_mlb += 1
-            continue
-
-        valor = parse_float_secure(valor_raw)
-        if valor > 0:
-            orcamento_anual[cad_norm] = orcamento_anual.get(cad_norm, 0.0) + valor
-            encontrados += 1
-
-    logger.info(
-        f"ler_orcamento_anual_oficial: {encontrados} CADs com Total, "
-        f"{ignorados_mlb} BRASIL ignorado(s)."
-    )
-    return orcamento_anual
 
 # ==========================================
 # /api/dev/orcamento-preview -- Diagnóstico do orçamento
@@ -2403,140 +1015,6 @@ def test_notification():
     except Exception as e:
         logger.error(f"Erro ao enviar notificação de teste: {e}")
         return jsonify({"ok": False, "error": str(e)}), 500
-
-
-# ==========================================
-# USUÁRIOS
-# ==========================================
-
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=120, key_prefix="users", stale_ttl_seconds=180)
-def carregar_usuarios_base():
-    try:
-        ss = get_users_spreadsheet()
-        ws_escopos = ss.worksheet("pagina1")
-        ws_dir = ss.worksheet("pagina2")
-
-        escopos = ws_get_all_records(ws_escopos)
-        diretorio = ws_get_all_records(ws_dir)
-
-        def getv(row, *keys, default=""):
-            for k in keys:
-                if k in row and str(row[k]).strip() != "":
-                    return str(row[k]).strip()
-            return default
-
-        sup_index = {}
-        ger_index = {}
-        for r in escopos:
-            email_sup = getv(r, "Email Sup", "EMAIL SUP", "EMAIL_SUP").lower()
-            email_ger = getv(r, "Email Gerente", "EMAIL GERENTE", "EMAIL_GERENTE").lower()
-            if email_sup:
-                sup_index.setdefault(email_sup, []).append(r)
-            if email_ger:
-                ger_index.setdefault(email_ger, []).append(r)
-
-        usuarios = []
-        seen = set()
-
-        for r in diretorio:
-            email = getv(r, "USUARIO", "usuario", "Email", "email").lower()
-            nome = getv(r, "NOME", "nome")
-            perfil = getv(r, "PERFIL", "perfil").lower()
-
-            if not email or email in seen:
-                continue
-            seen.add(email)
-
-            nivel = "Supervisor"
-            cargo = "Supervisor"
-            if "gerente_nacional" in perfil or "gerente nacional" in perfil:
-                # ?? Gerente com visao nacional (herda Validador, mas readonly)
-                nivel, cargo = "Validador", "Gerente Nacional"
-            elif "gerente" in perfil:
-                nivel, cargo = "Gerente", "Gerente"
-            elif "validad" in perfil:
-                nivel, cargo = "Validador", "Validador"
-            elif "desenvol" in perfil or "dev" in perfil:
-                nivel, cargo = "Desenvolvedor", "Desenvolvedor"
-
-            cluster = "Nacional"
-            cads_list = ["ALL"]
-            cad_label = "Todos os Sites"
-
-            if nivel == "Supervisor":
-                regs = sup_index.get(email, [])
-                if regs:
-                    cluster = getv(regs[0], "Cluster", "CLUSTER", default="Não Mapeado")
-                    cads = []
-                    cad_raw_list = []
-                    for rr in regs:
-                        cad_raw = getv(rr, "CAD", "cad")
-                        if cad_raw:
-                            cad_raw_list.append(cad_raw)
-                            parts = [p.strip() for p in cad_raw.split("|") if p.strip()]
-                            cads.extend(parts)
-                    cads_list = list(dict.fromkeys(cads))
-                    cad_label = " | ".join(cad_raw_list) if cad_raw_list else "Nenhum CAD atribuído"
-                else:
-                    cluster, cads_list, cad_label = "Não Mapeado", [], "Nenhum CAD atribuído"
-
-            elif nivel == "Gerente":
-                regs = ger_index.get(email, [])
-                if regs:
-                    cluster = getv(regs[0], "Cluster", "CLUSTER", default="Não Mapeado")
-                    cads = []
-                    for rr in regs:
-                        cad_raw = getv(rr, "CAD", "cad")
-                        if cad_raw:
-                            cads.extend([p.strip() for p in cad_raw.split("|") if p.strip()])
-                    cads_list = sorted(set(cads))
-                    cad_label = "Todos do Cluster"
-                else:
-                    cluster, cads_list, cad_label = "Não Mapeado", [], "Nenhum CAD atribuído"
-
-            usuarios.append({
-                "email": email,
-                "nome": nome,
-                "cargo": cargo,
-                "cluster": cluster,
-                "cads_autorizados": cads_list,
-                "cad_label": cad_label,
-                "nivel": nivel
-            })
-
-        return usuarios
-    except Exception as e:
-        logger.error(f"Falha ao carregar usuários: {e}\n{_tb.format_exc()}")
-        return []
-
-
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=120, key_prefix="users_by_email", stale_ttl_seconds=180)
-def _usuarios_por_email() -> dict:
-    """
-    Dict {email: user_info} para lookup O(1) no login.
-    Compartilha o TTL com carregar_usuarios_base() -- ambos são invalidados
-    juntos via invalidate("users").
-    """
-    users = carregar_usuarios_base()
-    return {(u.get("email") or "").strip().lower(): u for u in users}
-
-
-# ==========================================
-# ROTAS DE TELAS
-# ==========================================
-DEMO_ACCOUNTS = [
-    {"perfil": "Supervisor", "email": "wagner.leme@acme.example", "descricao": "Edita o forecast dos seus CADs"},
-    {"perfil": "Gerente", "email": "debora.pacheco@acme.example", "descricao": "Acompanha o cluster"},
-    {"perfil": "Validador", "email": "tiago.pinheiro@acme.example", "descricao": "Aprova pedidos e audita"},
-    {"perfil": "Desenvolvedor", "email": "diego.brandao@acme.example", "descricao": "Painel técnico e cache"},
-]
-
-
-@app.context_processor
-def _inject_demo():
-    return {"demo_mode": is_demo(), "demo_accounts": DEMO_ACCOUNTS if is_demo() else []}
 
 
 @app.route("/")
@@ -2930,34 +1408,6 @@ def get_logs():
     except Exception as e:
         logger.warning(f"Falha ao ler logs: {e}")
         return jsonify([])
-    
-
-# ==========================================================================
-# Helpers cacheados pra atividade recente
-# ==========================================================================
-
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=60, key_prefix="logs_auditoria_full", stale_ttl_seconds=120)
-def _ler_logs_auditoria_full():
-    """Lê toda a aba Logs_Auditoria. Cache de 60s + stale 120s."""
-    try:
-        ws = get_ws_forecast("Logs_Auditoria")
-        return ws_get_all_records(ws)
-    except Exception as e:
-        logger.warning(f"Falha ao ler Logs_Auditoria (cache): {e}")
-        return []
-
-
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=60, key_prefix="gastos_reais_full", stale_ttl_seconds=120)
-def _ler_gastos_reais_full():
-    """Lê toda a aba Gastos_Reais. Cache de 60s + stale 120s."""
-    try:
-        ws = get_ws_forecast("Gastos_Reais")
-        return ws_get_all_records(ws)
-    except Exception as e:
-        logger.warning(f"Falha ao ler Gastos_Reais (cache): {e}")
-        return []
 
 
 # ==========================================================================
@@ -3220,19 +1670,6 @@ def get_forecast():
     cads_visiveis
 ),
     })
-
-def _filtrar_orc_det(orc_det: dict, cads_visiveis: set) -> dict:
-    resultado = {}
-    logger.info(f"[ORC_DET_FILTRO] cads_visiveis={cads_visiveis}")
-    logger.info(f"[ORC_DET_FILTRO] chaves em orc_det={list(orc_det.keys())}")
-    for cad, cats in orc_det.items():
-        norm = normalizar_cad(cad)
-        passou = norm in cads_visiveis
-        logger.info(f"[ORC_DET_FILTRO] cad={cad!r} → norm={norm!r} → passou={passou}")
-        if passou:
-            resultado[cad] = cats
-    logger.info(f"[ORC_DET_FILTRO] resultado final={list(resultado.keys())}")
-    return resultado
 
 @app.route("/api/forecast/global", methods=["GET"])
 @login_required
@@ -4216,76 +2653,6 @@ def get_pending_approvals():
         logger.warning(f"Falha ao ler aprovações pendentes: {e}")
         return jsonify([])
 
-def _normalizar_id_para_comparacao(raw):
-    if raw is None:
-        return ""
-    s = str(raw).strip()
-    if not s:
-        return ""
-
-    if s.upper().startswith("ID-"):
-        s = s[3:].strip()
-
-    if "E+" in s.upper() or "e+" in s:
-        try:
-            s_norm = s.replace(",", ".")
-            valor = float(s_norm)
-            return str(int(valor))
-        except (ValueError, OverflowError):
-            pass
-
-    return s
-
-
-def _find_row_index_by_id(ws, target_id):
-    values = ws_get_all_values(ws)
-    if not values:
-        return None, None
-    header = values[0]
-    try:
-        id_col = [h.strip().upper() for h in header].index("ID")
-    except ValueError:
-        id_col = 0
-
-    target_norm = _normalizar_id_para_comparacao(target_id)
-    if not target_norm:
-        return None, None
-
-    for i, r in enumerate(values[1:], start=2):
-        if id_col < len(r):
-            row_id_norm = _normalizar_id_para_comparacao(r[id_col])
-            if row_id_norm == target_norm:
-                d = {}
-                for cidx, h in enumerate(header):
-                    if not h:
-                        continue
-                    d[h.strip()] = r[cidx] if cidx < len(r) else ""
-                return i, d
-
-    return None, None
-
-def _update_cells_by_header(ws, row_index_1based: int, updates: dict):
-    header = ws.row_values(1)
-    header_up = [h.strip() for h in header]
-    cells = []
-    for k, v in updates.items():
-        if k not in header_up:
-            continue
-        col = header_up.index(k) + 1
-        cells.append((row_index_1based, col, v))
-    if not cells:
-        return
-    cell_list = ws.range(
-        min(r for r, c, v in cells), min(c for r, c, v in cells),
-        max(r for r, c, v in cells), max(c for r, c, v in cells)
-    )
-    lookup = {(r, c): v for r, c, v in cells}
-    for cell in cell_list:
-        key = (cell.row, cell.col)
-        if key in lookup:
-            cell.value = lookup[key]
-    ws.update_cells(cell_list, value_input_option="USER_ENTERED")
-
 
 @app.route("/api/approvals/action", methods=["POST"])
 @role_required("Validador", "Desenvolvedor")
@@ -4458,28 +2825,6 @@ def process_approval():
         logger.error(f"Falha no process_approval: {_tb.format_exc()}")
         return jsonify({"success": False, "message": f"Falha de execução: {e}"}), 500
 
-# ==========================================
-# NOTIFICACOES
-# ==========================================
-def enviar_notificacao_operador(destinatario, mensagem, tipo="info"):
-    """Envia notificação via Socket.IO + persiste na aba 'Notificacoes'."""
-    if not destinatario:
-        return
-
-    emit_notification_to_user(destinatario, mensagem, tipo=tipo)
-
-    try:
-        ws = get_ws_forecast("Notificacoes")
-        ws.append_row([
-            gerar_id_unico(),
-            datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
-            str(destinatario).strip().lower(),
-            mensagem,
-            "Nao_Lida",
-        ], value_input_option="USER_ENTERED")
-    except Exception as e:
-        logger.error(f"Falha ao persistir notificação para {destinatario}: {e}")
-
 @app.route("/api/notifications", methods=["GET"])
 @login_required
 def get_user_notifications():
@@ -4589,54 +2934,6 @@ def submit_gasto():
     except Exception as e:
         logger.error(f"Falha ao gravar gasto: {e}")
         return jsonify({"success": False, "message": f"Falha ao gravar: {e}"}), 500
-
-# ==========================================================================
-#  PAINEL DO DESENVOLVEDOR -- APIs /api/dev/*
-# ==========================================================================
-
-PERFIL_TO_NIVEL = {
-    "supervisor": "Supervisor",
-    "gerente": "Gerente",
-    "validador": "Validador",
-    "validacao": "Validador",
-    "desenvolvedor": "Desenvolvedor",
-    "dev": "Desenvolvedor",
-}
-
-NIVEL_TO_PERFIL = {
-    "Supervisor": "supervisor",
-    "Gerente": "gerente",
-    "Validador": "validador",
-    "Desenvolvedor": "desenvolvedor",
-}
-
-
-def _norm_str(v) -> str:
-    if v is None:
-        return ""
-    return str(v).strip()
-
-
-def _norm_email(v) -> str:
-    return _norm_str(v).lower()
-
-
-def _find_row_by_value(ws, column_header: str, value: str):
-    values = ws.get_all_values()
-    if not values:
-        return None, None
-    header = [h.strip() for h in values[0]]
-    hup = [h.upper() for h in header]
-    target_up = column_header.strip().upper()
-    if target_up not in hup:
-        return None, None
-    col_idx = hup.index(target_up)
-    target = _norm_str(value).lower()
-    for i, r in enumerate(values[1:], start=2):
-        if col_idx < len(r) and _norm_str(r[col_idx]).lower() == target:
-            d = {h: (r[idx] if idx < len(r) else "") for idx, h in enumerate(header) if h}
-            return i, d
-    return None, None
 
 
 # ==========================================
@@ -4937,103 +3234,6 @@ def dev_profile():
         )
 
     return jsonify(resumo)
-
-# ==========================================
-# /api/dev/metadata
-# ==========================================
-@sheets_retry(max_attempts=5)
-@cached(ttl_seconds=120, key_prefix="dev_metadata", stale_ttl_seconds=300)
-def _build_metadata():
-    ss_users = get_users_spreadsheet()
-    ws_escopos = ss_users.worksheet("pagina1")
-    ws_dir = ss_users.worksheet("pagina2")
-
-    escopos = ws_get_all_records(ws_escopos)
-    diretorio = ws_get_all_records(ws_dir)
-
-    def getv(row, *keys, default=""):
-        for k in keys:
-            if k in row and _norm_str(row[k]) != "":
-                return _norm_str(row[k])
-        return default
-
-    cads = set()
-    supervisores = set()
-    gerentes = set()
-    emails_sup = set()
-    emails_ger = set()
-    sub_categorias = set()
-    cats_accounts_dict = {}
-    supervisores_map = {}
-    gerentes_map = {}
-    clusters = set()
-
-    for r in escopos:
-        cad_raw = getv(r, "CAD", "cad")
-        if cad_raw:
-            for c in cad_raw.split("|"):
-                c = c.strip()
-                if c:
-                    cads.add(c)
-
-        sup = getv(r, "Supervisor", "SUPERVISOR")
-        if sup:
-            supervisores.add(sup)
-        email_sup = getv(r, "Email Sup", "EMAIL SUP", "EMAIL_SUP").lower()
-        if email_sup:
-            emails_sup.add(email_sup)
-        if sup and email_sup:
-            supervisores_map[sup] = email_sup
-
-        ger = getv(r, "Gerente", "GERENTE")
-        if ger:
-            gerentes.add(ger)
-        email_ger = getv(r, "Email Gerente", "EMAIL GERENTE", "EMAIL_GERENTE").lower()
-        if email_ger:
-            emails_ger.add(email_ger)
-        if ger and email_ger:
-            gerentes_map[ger] = email_ger
-
-        sub = getv(r, "SUB CATEGORIA", "Sub_Categoria", "Sub Categoria")
-        if sub:
-            sub_categorias.add(sub)
-
-        cat = getv(r, "Categorias", "Categoria", "CATEGORIA")
-        conta = getv(r, "Conta contábil", "Conta Contabil", "Conta")
-        if cat:
-            cats_accounts_dict.setdefault(cat, conta or "")
-
-        cluster = getv(r, "Cluster", "CLUSTER")
-        if cluster:
-            clusters.add(cluster)
-
-    for r in diretorio:
-        email = getv(r, "USUARIO", "usuario", "Email", "email").lower()
-        nome = getv(r, "NOME", "nome")
-        perfil = getv(r, "PERFIL", "perfil").lower()
-        if not email or not nome:
-            continue
-        if "gerente" in perfil:
-            gerentes.add(nome)
-            gerentes_map.setdefault(nome, email)
-            emails_ger.add(email)
-        elif "supervisor" in perfil:
-            supervisores.add(nome)
-            supervisores_map.setdefault(nome, email)
-            emails_sup.add(email)
-
-    return {
-        "cads": sorted(cads),
-        "supervisores": sorted(supervisores),
-        "gerentes": sorted(gerentes),
-        "emails_sup": sorted(emails_sup),
-        "emails_ger": sorted(emails_ger),
-        "sub_categorias": sorted(sub_categorias),
-        "cats_accounts": [{"categoria": k, "conta": v} for k, v in sorted(cats_accounts_dict.items())],
-        "supervisores_map": supervisores_map,
-        "gerentes_map": gerentes_map,
-        "clusters": sorted(clusters) + list(get_cluster_sheet_map().keys()),
-    }
 
 
 @app.route("/api/dev/metadata", methods=["GET"])
@@ -5374,109 +3574,6 @@ def dev_scopes_delete():
     except Exception as e:
         logger.error(f"dev_scopes_delete falhou: {e}")
         return jsonify({"success": False, "message": f"Falha: {e}"}), 500
-    
-# ==========================================
-# /api/dev/backups -- Snapshots em JSON
-# ==========================================
-BACKUPS_SHEET_NAME = "Backups_Snapshots"
-BACKUPS_HEADER = ["ID", "Criacao", "Tamanho_KB", "Origem", "Payload_JSON"]
-BACKUP_MAX_CELL_CHARS = 45000
-
-
-def _ensure_backups_sheet():
-    ss = get_forecast_spreadsheet()
-    existing = {ws.title for ws in ss.worksheets()}
-    if BACKUPS_SHEET_NAME not in existing:
-        ws = ss.add_worksheet(title=BACKUPS_SHEET_NAME, rows=500, cols=10)
-        ws.update(values=[BACKUPS_HEADER], range_name="A1")
-        return ws
-    return ss.worksheet(BACKUPS_SHEET_NAME)
-
-
-def _dump_forecast_payload() -> dict:
-    ss = get_forecast_spreadsheet()
-    abas_para_backup = []
-
-    for cluster in get_cluster_sheet_map().keys():
-        aba_real = encontrar_nome_real_da_aba(cluster)
-        if aba_real:
-            abas_para_backup.append(aba_real)
-
-    for s in SYSTEM_SHEETS:
-        abas_para_backup.append(s)
-
-    payload = {"abas": {}, "criado_em": datetime.now().isoformat()}
-    for nome in abas_para_backup:
-        try:
-            ws = ss.worksheet(nome)
-            payload["abas"][nome] = ws.get_all_values()
-        except Exception as e:
-            logger.warning(f"Backup: aba '{nome}' não pôde ser lida: {e}")
-    return payload
-
-
-def _criar_snapshot_interno(prefix: str = "backup_") -> dict:
-    ws = _ensure_backups_sheet()
-    payload = _dump_forecast_payload()
-    payload_json = json.dumps(payload, ensure_ascii=False)
-    tamanho_kb = round(len(payload_json.encode("utf-8")) / 1024, 1)
-
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    snap_id = f"{prefix}{ts}"
-    criacao = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
-
-    if len(payload_json) > BACKUP_MAX_CELL_CHARS:
-        logger.warning(f"Snapshot {snap_id} tem {len(payload_json)} chars (>{BACKUP_MAX_CELL_CHARS}). Dividindo em partes.")
-        chunks = [payload_json[i:i + BACKUP_MAX_CELL_CHARS] for i in range(0, len(payload_json), BACKUP_MAX_CELL_CHARS)]
-        rows = []
-        for idx, chunk in enumerate(chunks):
-            chunk_id = f"{snap_id}__part{idx+1}of{len(chunks)}"
-            rows.append([chunk_id, criacao, str(tamanho_kb), "auto", chunk])
-        ws.append_rows(rows, value_input_option="RAW")
-    else:
-        ws.append_row([snap_id, criacao, str(tamanho_kb), "auto", payload_json], value_input_option="RAW")
-
-    return {"id": snap_id, "criacao": criacao, "tamanho_kb": tamanho_kb}
-
-
-def _ler_snapshot(snap_id: str) -> dict:
-    ws = _ensure_backups_sheet()
-    rows = ws.get_all_values()
-    if not rows:
-        raise RuntimeError("Nenhum backup encontrado.")
-
-    header = [h.strip() for h in rows[0]]
-    try:
-        idx_id = header.index("ID")
-        idx_payload = header.index("Payload_JSON")
-    except ValueError:
-        raise RuntimeError("Cabeçalho da aba Backups_Snapshots inválido.")
-
-    parts = {}
-    direct_payload = None
-    for r in rows[1:]:
-        if idx_id >= len(r):
-            continue
-        rid = _norm_str(r[idx_id])
-        if rid == snap_id:
-            direct_payload = r[idx_payload] if idx_payload < len(r) else ""
-            break
-        if rid.startswith(snap_id + "__part"):
-            try:
-                part_str = rid.split("__part")[1]
-                num = int(part_str.split("of")[0])
-                parts[num] = r[idx_payload] if idx_payload < len(r) else ""
-            except (ValueError, IndexError):
-                continue
-
-    if direct_payload is not None:
-        full_json = direct_payload
-    elif parts:
-        full_json = "".join(parts[k] for k in sorted(parts.keys()))
-    else:
-        raise RuntimeError(f"Snapshot '{snap_id}' não encontrado.")
-
-    return json.loads(full_json)
 
 
 @app.route("/api/dev/backups", methods=["GET"])
@@ -5636,7 +3733,6 @@ def dev_cache_clear():
         return jsonify({"success": False, "message": str(e)}), 500
 
 
-
 # ============================================================
 # REAL X PLAN FY — lê aba REAL_X_PLAN_FY da planilha principal
 # ============================================================
@@ -5723,31 +3819,8 @@ def api_real_x_plan_fy():
         })
 
     except Exception as e:
-        app.logger.error(f'[real_x_plan_fy] {e}')
+        current_app.logger.error(f'[real_x_plan_fy] {e}')
         return jsonify({'status': 'error', 'message': str(e)}), 500
-
-
-# ==========================================
-# ERROR HANDLERS
-# ==========================================
-@app.errorhandler(404)
-def not_found(e):
-    if request.path.startswith("/api/"):
-        return jsonify({"error": "Endpoint não encontrado"}), 404
-    return redirect(url_for("home"))
-
-
-@app.errorhandler(500)
-def server_error(e):
-    logger.error(f"Erro 500: {e}")
-    if request.path.startswith("/api/"):
-        return jsonify({"error": "Erro interno do servidor"}), 500
-    return "Erro interno", 500
-
-
-@app.errorhandler(413)
-def too_large(e):
-    return jsonify({"error": "Arquivo muito grande (máx 16MB)"}), 413
 
 
 # ==========================================================================
@@ -5863,7 +3936,6 @@ def dev_notify_broadcast():
         return jsonify({"ok": True, "mensagem": mensagem, "total_destinatarios": len(active_connections)})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
-
 
 
 # ==========================================
@@ -5990,83 +4062,16 @@ def dev_anuncio_global():
 def debug_notif_view():
     return render_template("debug_notif.html")
 
-
-
-# ==========================================
-# BOOTSTRAP -- aquece cache + inicia auto-refresh
-# ==========================================
-def bootstrap():
-    """
-    Inicialização do sistema:
-      1. Garante abas de sistema no Sheets
-      2. Aquece o cache em paralelo (zero cold-start para o 1º usuário)
-      3. Inicia threads de auto-refresh em background
-    """
-    # 1. Abas de sistema
-    try:
-        ensure_system_sheets()
-        logger.info("Bootstrap: planilhas de sistema verificadas.")
-    except Exception as e:
-        logger.error(f"Bootstrap: ensure_system_sheets falhou: {e}")
-
-    # 2. Cache warm -- executa tudo em paralelo no startup
-    funcs_para_warm = [
-        (carregar_usuarios_base,      (), {}),
-        (ler_aba_orcamento,           (), {}),
-        (ler_orcamento_anual_oficial, (), {}),
-        (ler_aba_realizado,           (), {}),
-        (ler_orcamento_detalhado,     (), {}),
-        (_ler_logs_auditoria_full,    (), {}),
-        (_ler_gastos_reais_full,      (), {}),
-    ]
-    # Pré-aquece também o mapeamento de abas por cluster
-    for cluster in get_cluster_sheet_map().keys():
-        funcs_para_warm.append((encontrar_nome_real_da_aba, (cluster,), {}))
-
-    logger.info(f"Bootstrap: aquecendo cache ({len(funcs_para_warm)} funções)")
-    warm(funcs_para_warm)
-    logger.info("Bootstrap: cache aquecido com sucesso.")
-
-    # 3. Auto-refresh: TTL curto (60s) -- atualiza a cada 55s
-    funcs_refresh_rapido = [
-        (carregar_usuarios_base,   (), {}),
-        (ler_aba_realizado,        (), {}),
-        (_ler_logs_auditoria_full, (), {}),
-        (_ler_gastos_reais_full,   (), {}),
-    ]
-    for cluster in get_cluster_sheet_map().keys():
-        funcs_refresh_rapido.append((encontrar_nome_real_da_aba, (cluster,), {}))
-
-    start_background_refresher(funcs_refresh_rapido, interval_seconds=55)
-
-    # 4. Auto-refresh: TTL longo (120s) -- atualiza a cada 110s
-    funcs_refresh_lento = [
-        (ler_aba_orcamento,           (), {}),
-        (ler_orcamento_anual_oficial, (), {}),
-        (ler_orcamento_detalhado,     (), {}),
-        (ler_projetado_nacional,      (), {}),
-    ]
-    start_background_refresher(funcs_refresh_lento, interval_seconds=110)
-
-    logger.info("Bootstrap: auto-refresh em background iniciado.")
-
-
-bootstrap()
-
-
-
-# ==========================================
-# ENTRYPOINT LOCAL
-# ==========================================
 if __name__ == "__main__":
+    bootstrap()
     port = int(os.environ.get("PORT", 5000))
     host = os.environ.get("HOST", "0.0.0.0")
-    logger.info(f"Iniciando em {host}:{port} (async_mode={_ASYNC_MODE})")
+    logger.info(f"Iniciando em {host}:{port} (async_mode={config.ASYNC_MODE})")
     socketio.run(
         app,
         host=host,
         port=port,
-        debug=DEBUG_MODE,
+        debug=config.DEBUG_MODE,
         use_reloader=False,
         allow_unsafe_werkzeug=True,
     )

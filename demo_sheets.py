@@ -137,6 +137,15 @@ class DemoWorksheet:
             v = self._rows[row - 1][col - 1] if row - 1 < len(self._rows) and col - 1 < len(self._rows[row - 1]) else ""
             return _Cell(row, col, v)
 
+    def range(self, *args, **k):
+        """range("A1:C3") ou range(linha1, col1, linha2, col2) -> lista de células."""
+        if len(args) == 4:
+            r1, c1, r2, c2 = args
+        else:
+            r1, c1, r2, c2 = self._bounds(args[0])
+        with self._lock:
+            return [self.cell(r, c) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)]
+
     def acell(self, label, *a, **k):
         r, c = a1_to_rowcol(label)
         return self.cell(r, c)
