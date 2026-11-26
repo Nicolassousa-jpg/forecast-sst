@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <title>🔧 Debug de Notificações — SST Forecast</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; padding: 20px; background: #1a1a2e; color: #e4e4e4; max-width: 1100px; margin: 0 auto; }
+        h1 { color: #ffd84d; }
+        h2 { color: #67e8f9; margin-top: 30px; border-bottom: 1px solid #444; padding-bottom: 6px; }
+        .card { background: #232342; padding: 16px; border-radius: 8px; margin: 14px 0; }
+        .ok { color: #6ee7b7; font-weight: bold; }
+        .erro { color: #fca5a5; font-weight: bold; }
+        .badge { display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 12px; font-weight: bold; }
+        .badge-on { background: #065f46; color: #6ee7b7; }
+        .badge-off { background: #7f1d1d; color: #fca5a5; }
+        button { background: #3b82f6; color: white; border: 0; padding: 10px 18px; border-radius: 6px; cursor: pointer; font-size: 14px; margin: 4px; }
+        button:hover { background: #2563eb; }
+        button.danger { background: #dc2626; }
+        input, select { padding: 8px; border-radius: 4px; border: 1px solid #555; background: #1a1a2e; color: #fff; font-size: 14px; }
+        pre { background: #0f172a; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 12px; color: #a7f3d0; }
+        .log { max-height: 350px; overflow-y: auto; background: #000; padding: 10px; border-radius: 4px; font-family: monospace; font-size: 12px; }
+        .log-entry { padding: 4px 0; border-bottom: 1px solid #222; }
+        .log-recv { color: #6ee7b7; }
+        .log-sent { color: #93c5fd; }
+        .log-err { color: #fca5a5; }
+        .row { display: flex; gap: 10px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+    </style>
+</head>
+<body>
+    <h1>🔧 Debug de Notificações — SST Forecast</h1>
+
+    <div class="card">
+        <h2>📡 Status do Socket (cliente)</h2>
+        <div class="row">
+            <span>Estado: <span id="socket-status" class="badge badge-off">Desconectado</span></span>
+            <span>SID: <code id="socket-sid">—</code></span>
+            <span>Async mode: <code id="async-mode">—</code></span>
+        </div>
+        <div class="row">
+            <span>E-mail logado: <code id="my-email">—</code></span>
+            <span>Role: <code id="my-role">—</code></span>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>👥 Quem está conectado (servidor)</h2>
+        <button onclick="atualizarStatus()">🔄 Atualizar</button>
+        <pre id="status-srv">Clica em "Atualizar"...</pre>
+    </div>
+
+    <div class="card">
+        <h2>🧪 Teste #1 — Notificação pra mim mesmo</h2>
+        <p>Manda notificação pro <b>seu próprio e-mail</b>. Se você receber abaixo, o canal funciona.</p>
+        <button onclick="testarParaMim()">🧪 Disparar teste</button>
+    </div>
+
+    <div class="card">
+        <h2>🎯 Teste #2 — Notificação pra outro usuário</h2>
+        <p>Manda pra um e-mail específico. Útil pra testar Validador → Operador.</p>
+        <div class="row">
+            <input id="dest-email" type="email" placeholder="email@destinatario.com" style="width: 300px;">
+            <input id="dest-msg" type="text" placeholder="Mensagem custom (opcional)" style="width: 350px;">
+            <select id="dest-tipo">
+                <option value="info">info</option>
+                <option value="success">success</option>
+                <option value="warning">warning</option>
+            </select>
+            <button onclick="testarParaOutro()">🚀 Enviar</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>🔊 Teste #3 — Broadcast (só Desenvolvedor)</h2>
+        <p>Manda pra TODOS conectados.</p>
+        <button class="danger" onclick="broadcast()">📢 Disparar broadcast</button>
+    </div>
+
+    <div class="card">
+        <h2>📥 Notificações recebidas em tempo real (este navegador)</h2>
+        <button onclick="document.getElementById('log').innerHTML=''">🗑️ Limpar log</button>
+        <div id="log" class="log"></div>
+    </div>
+
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <script>
+        const log = (msg, tipo='recv') => {
+            const el = document.getElementById('log');
+            const div = document.createElement('div');
+            div.className = `log-entry log-${tipo}`;
+            div.innerHTML = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            el.insertBefore(div, el.firstChild);
+        };
+
+        // Carrega user da sessão
+        let myUser = null;
+        fetch('/api/auth/me').then(r => r.json()).then(d => {
+            if (d.logged) {
+                myUser = d.user;
+                document.getElementById('my-email').textContent = d.user.email;
+                document.getElementById('my-role').textContent = d.user.nivel;
+                document.getElementById('dest-email').value = d.user.email;
+                conectarSocket();
+            } else {
+                log('❌ Não logado. Faça login primeiro.', 'err');
+            }
+        });
+
+        let socket = null;
+
+        function conectarSocket() {
+            if (!myUser) return;
+
+            socket = io({ transports: ['websocket', 'polling'] });
+
+            socket.on('connect', () => {
+                document.getElementById('socket-status').className = 'badge badge-on';
+                document.getElementById('socket-status').textContent = 'Conectado';
+                document.getElementById('socket-sid').textContent = socket.id;
+                document.getElementById('async-mode').textContent = socket.io.engine.transport.name;
+                log(`✅ Socket conectado (sid=${socket.id}, transport=${socket.io.engine.transport.name})`, 'sent');
+
+                // Entra nas rooms (mesmo padrão do common.js)
+                socket.emit('join_tunnel', {
+                    email: myUser.email,
+                    role: myUser.nivel,
+                });
+            });
+
+            socket.on('tunnel_joined', (data) => {
+                log(`🔗 Tunnel pronto. Rooms: ${JSON.stringify(data.rooms)}`, 'sent');
+            });
+
+            socket.on('tunnel_rejected', (data) => {
+                log(`🚫 Tunnel rejeitado: ${data.reason}`, 'err');
+            });
+
+            socket.on('disconnect', () => {
+                document.getElementById('socket-status').className = 'badge badge-off';
+                document.getElementById('socket-status').textContent = 'Desconectado';
+                log('⚠️ Socket desconectou', 'err');
+            });
+
+            socket.on('connect_error', (err) => {
+                log(`❌ Erro de conexão: ${err.message}`, 'err');
+            });
+
+            // 🎯 EVENTO PRINCIPAL — notification_stream
+            socket.on('notification_stream', (payload) => {
+                log(`🔔 RECEBIDO notification_stream:<br><pre>${JSON.stringify(payload, null, 2)}</pre>`, 'recv');
+            });
+
+            // pending_queue_changed (validador)
+            socket.on('pending_queue_changed', (payload) => {
+                log(`📋 RECEBIDO pending_queue_changed: ${JSON.stringify(payload)}`, 'recv');
+            });
+        }
+
+        async function atualizarStatus() {
+            try {
+                const r = await fetch('/api/dev/socket-status');
+                const d = await r.json();
+                document.getElementById('status-srv').textContent = JSON.stringify(d, null, 2);
+                log(`📊 Status do servidor: ${d.total_conectados} conectado(s)`, 'sent');
+            } catch (e) {
+                log(`❌ Falha ao buscar status: ${e.message}`, 'err');
+            }
+        }
+
+        async function testarParaMim() {
+            try {
+                const r = await fetch('/api/dev/notify-test', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({}),  // sem destinatário = manda pra mim
+                });
+                const d = await r.json();
+                log(`🧪 ENVIO #1: <pre>${JSON.stringify(d, null, 2)}</pre>`, 'sent');
+
+                if (!d.destinatario_conectado_via_socket) {
+                    log('⚠️ ATENÇÃO: o servidor disse que VOCÊ não está conectado via socket! Algo errado no join_tunnel.', 'err');
+                }
+            } catch (e) {
+                log(`❌ Falha no envio: ${e.message}`, 'err');
+            }
+        }
+
+        async function testarParaOutro() {
+            const dest = document.getElementById('dest-email').value.trim();
+            const msg = document.getElementById('dest-msg').value.trim();
+            const tipo = document.getElementById('dest-tipo').value;
+
+            if (!dest) {
+                alert('Digite um e-mail destinatário.');
+                return;
+            }
+
+            try {
+                const r = await fetch('/api/dev/notify-test', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ destinatario: dest, mensagem: msg, tipo }),
+                });
+                const d = await r.json();
+                log(`🚀 ENVIO #2 → ${dest}: <pre>${JSON.stringify(d, null, 2)}</pre>`, 'sent');
+
+                if (!d.destinatario_conectado_via_socket) {
+                    log(`⚠️ ${dest} NÃO está conectado via socket. Vai cair só no Sheets (fallback).`, 'err');
+                }
+            } catch (e) {
+                log(`❌ Falha no envio: ${e.message}`, 'err');
+            }
+        }
+
+        async function broadcast() {
+            const msg = prompt('Mensagem do broadcast:', '🧪 Teste pra todos');
+            if (!msg) return;
+            try {
+                const r = await fetch('/api/dev/notify-broadcast', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mensagem: msg }),
+                });
+                const d = await r.json();
+                log(`📢 BROADCAST: <pre>${JSON.stringify(d, null, 2)}</pre>`, 'sent');
+            } catch (e) {
+                log(`❌ Falha no broadcast: ${e.message}`, 'err');
+            }
+        }
+    </script>
+</body>
+</html>

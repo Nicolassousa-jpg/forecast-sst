@@ -1,0 +1,182 @@
+/* Transições de view do App */
+.view-transition {
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.hide {
+    display: none !important;
+    opacity: 0;
+    transform: scale(0.98);
+}
+
+.show {
+    display: block !important;
+    opacity: 1;
+    transform: scale(1);
+}
+
+/* Custom Windows Scrollbar */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 4px;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 4px;
+}
+
+/* Proteção Estética de Largura para Tabelas Largas */
+.brand-table-ident {
+    min-width: 280px !important;
+    white-space: nowrap !important;
+}
+
+.brand-table-val {
+    min-width: 90px !important;
+    white-space: nowrap !important;
+}
+
+/* Transições de view do App */
+.view-transition {
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.hide {
+    display: none !important;
+    opacity: 0;
+    transform: scale(0.98);
+}
+
+.show {
+    display: block !important;
+    opacity: 1;
+    transform: scale(1);
+}
+
+/* Custom Windows Scrollbar */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 4px;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 4px;
+}
+
+/* Proteção Estética de Largura para Tabelas Largas */
+.brand-table-ident {
+    min-width: 280px !important;
+    white-space: nowrap !important;
+}
+
+.brand-table-val {
+    min-width: 90px !important;
+    white-space: nowrap !important;
+}
+
+/* =========================================================================
+   ESTILOS EXCLUSIVOS DE IMPRESSÃO (month-end PDF, excel export)
+   ========================================================================= */
+.pdf-only {
+    display: none !important;
+}
+
+/* Forçado apenas quando a engine de impressão html2pdf está ativa */
+.html2pdf__page-break {
+    page-break-before: always;
+}
+
+.page-break-avoid {
+    page-break-inside: avoid !important;
+}
+
+.page-break-before {
+    page-break-before: always !important;
+}
+
+/* Força contraste executivo (White Paper) no PDF */
+.html2pdf-active {
+    background: #ffffff !important;
+    color: #0f172a !important;
+}
+
+.html2pdf-active .pdf-only {
+    display: flex !important;
+}
+
+.html2pdf-active .card-print {
+    background: #ffffff !important;
+    border: 1.5px solid #e2e8f0 !important;
+    box-shadow: none !important;
+    color: #0f172a !important;
+}
+
+.html2pdf-active h2, 
+.html2pdf-active h3, 
+.html2pdf-active td, 
+.html2pdf-active th {
+    color: #0f172a !important;
+}
+
+.html2pdf-active select, 
+.html2pdf-active input {
+    background: #f8fafc !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+}
+
+/* Cursor pointer nos gráficos clicáveis */
+canvas {
+    cursor: pointer !important;
+}
+
+canvas:hover {
+    filter: brightness(1.05);
+    transition: filter 0.2s;
+}
+
+/* Highlight ao hover */
+.chart-highlight {
+    filter: drop-shadow(0 0 8px rgba(52, 131, 250, 0.6));
+    transition: filter 0.2s;
+}
+
+/* Tooltip customizado */
+#chart-tooltip {
+    transition: opacity 0.2s, transform 0.2s;
+}
+
+#chart-tooltip.show {
+    opacity: 1 !important;
+    transform: translateY(-5px);
+}
+
+/* Animação de zoom */
+@keyframes zoomIn {
+    from { transform: scale(0.9); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+}
+
+.zoom-in-animation {
+    animation: zoomIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}

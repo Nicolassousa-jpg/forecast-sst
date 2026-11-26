@@ -1,0 +1,104 @@
+# Forecast SST
+
+Sistema web para planejar e controlar o orçamento de **Saúde, Segurança e Meio Ambiente (SST)** de uma operação logística com dezenas de unidades (CADs).
+Os supervisores ajustam o forecast mensal de cada categoria de custo. Os gerentes acompanham o cluster, e um validador aprova ou rejeita cada mudança, com auditoria completa.
+
+> **Projeto de portfólio.** Construído para uma operação logística real e publicado aqui em **modo demonstração**. A empresa ("Acme Logística"), as pessoas, os códigos de unidade e **todos os valores são fictícios**.
+
+**Stack:** Python 3.11 · Flask · Flask-SocketIO (gevent) · gspread / Google Sheets API · bcrypt · pytest · Tailwind CSS · Chart.js · Lucide
+
+![Fila de aprovações do validador](docs/img/validador.png)
+
+Uma proposta enviada pelo supervisor aparece na fila do validador sem recarregar a página (Socket.IO):
+
+![Solicitação chegando em tempo real](docs/img/aprovacao-tempo-real.gif)
+
+<details>
+<summary><b>Mais telas</b></summary>
+
+**Cockpit nacional** (orçado, realizado e projetado com filtros cruzados)
+
+![Cockpit nacional](docs/img/cockpit.png)
+
+**Dashboard do supervisor** (forecast × orçamento × realizado dos seus CADs)
+
+![Dashboard do supervisor](docs/img/dashboard.png)
+
+**Reporte mensal de custos** (HC, volume, CPI e custo por categoria, exportável)
+
+![Reporte de custos](docs/img/reporte.png)
+
+**Login com o painel do modo demonstração**
+
+![Login](docs/img/login.png)
+
+</details>
+
+## O que o sistema faz
+
+| Perfil | O que vê e faz |
+|---|---|
+| **Supervisor** | Edita o forecast mensal dos seus CADs dentro da janela de edição; cada mudança vira uma solicitação com justificativa |
+| **Gerente / Gerente nacional** | Acompanha o cluster (ou o país): orçado × forecast × realizado, desvios e reporte de custos |
+| **Validador** | Fila de aprovações em tempo real, cockpit nacional com filtros cruzados, edição direta e histórico de auditoria |
+| **Desenvolvedor** | Painel técnico: usuários, escopos, cache, backups, saúde das planilhas e anomalias |
+
+Destaques técnicos:
+
+- **Google Sheets como banco de dados**, via `gspread`, com cache em memória, aquecimento no startup, refresh em background e retry com backoff para lidar com a cota da API.
+- **Tempo real** com Flask-SocketIO: novas solicitações, aprovações e notificações chegam sem recarregar a página.
+- **Autenticação própria**: bcrypt, troca forçada no primeiro acesso, histórico de senhas, bloqueio por tentativas, rate limit e captcha no "esqueci minha senha".
+- **Janela de edição** controlada pelo validador (agendada, aberta ou fechada).
+- **Reporte de custos** por unidade (HC, volume e custo por categoria), exportável para Excel.
+- Front-end com Tailwind, Chart.js e Lucide. A tela do validador é dividida em 13 módulos JS (`static/js/validador/`).
+
+## Rodando a demo
+
+Precisa de Python 3.11.
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate          # Windows  (Linux/macOS: source .venv/bin/activate)
+pip install -r requirements.txt
+copy .env.example .env          # Linux/macOS: cp .env.example .env
+python app.py
+```
+
+Abra <http://localhost:5000> e escolha um perfil no painel **Modo demonstração** da tela de login. A senha de todas as contas é `demo1234`.
+
+## Como o modo demo funciona
+
+Com `DEMO_MODE=1`, cada módulo que abriria uma conexão com o Google recebe um cliente simulado ([`demo_sheets.py`](demo_sheets.py)). Ele implementa o mesmo pedaço da API do `gspread` que o app usa (`open_by_key`, `worksheet`, `get_all_values`, `update`, `append_row`, ...) e lê as planilhas de [`demo_data/`](demo_data/).
+
+Assim o código do app é o mesmo nos dois modos. Na demo, as edições, aprovações e notificações funcionam de verdade, mas ficam só na memória e somem quando o servidor reinicia.
+
+Os dados de `demo_data/` preservam o formato das planilhas originais (abas, colunas, layout), mas todo o conteúdo foi substituído:
+
+- valores multiplicados por fatores aleatórios por unidade, mês e linha;
+- unidades, clusters, pessoas, e-mails, fornecedores e contas contábeis renomeados;
+- justificativas e comentários trocados por textos genéricos.
+
+## Estrutura
+
+```
+app.py               rotas Flask, regras de negócio e Socket.IO
+auth_sheet.py        autenticação (bcrypt, bloqueio, troca de senha)
+sheets.py            acesso às planilhas
+cache.py             cache, aquecimento e refresh em background
+reporte_custos.py    reporte mensal de custos por unidade
+heatmap_cluster.py   heatmap de orçamento × realizado por cluster
+demo_sheets.py       Google Sheets simulado (modo demo)
+demo_data/           planilhas fictícias (.json.gz)
+templates/, static/  front-end
+```
+
+## O que eu aprendi
+
+- **A cota da API do Google é o gargalo.** Com dezenas de usuários abrindo o dashboard ao mesmo tempo, as leituras diretas estouravam o limite de requisições (erro 429). A solução foi uma camada de cache com TTL, aquecida no startup e renovada em background, mais retry com backoff exponencial. Também troquei várias leituras por uma só em lote (`values_batch_get`).
+- **Planilha não é banco de dados, mas dá para tratá-la como um.** As abas mudam de layout com o tempo. Por isso os leitores procuram o cabeçalho e as colunas pelo nome, não pela posição, e ignoram linhas totalizadoras.
+- **Tempo real muda o fluxo de trabalho.** Antes, o validador precisava atualizar a página para ver pedidos novos. Com Socket.IO, cada perfil entra em uma "sala" e recebe só os eventos que lhe dizem respeito.
+- **Segurança começa simples.** Senhas com bcrypt, bloqueio após tentativas, rate limit por IP e captcha no "esqueci minha senha" cobrem os ataques mais comuns sem depender de serviço externo.
+
+## Modo real
+
+Com `DEMO_MODE=0`, o app usa uma service account do Google e os IDs de planilha listados em `.env.example`. Nenhuma credencial faz parte deste repositório.

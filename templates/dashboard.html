@@ -1,0 +1,2577 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Forecast SST — Dashboard de Planejamento">
+    <title>Forecast SST · Dashboard</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        'brand-blue': '#1E2A5A',
+                        'brand-yellow': '#5EEAD4',
+                        'brand-light-blue': '#2563EB'
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif']
+                    },
+                    animation: {
+                        'fade-in': 'fadeIn 0.4s ease-out',
+                        'slide-up': 'slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1)',
+                        'wiggle': 'wiggle 0.6s ease-in-out',
+                        'shimmer': 'shimmer 2s linear infinite'
+                    },
+                    keyframes: {
+                        fadeIn: { '0%': { opacity: 0 }, '100%': { opacity: 1 } },
+                        slideUp: { '0%': { opacity: 0, transform: 'translateY(20px)' }, '100%': { opacity: 1, transform: 'translateY(0)' } },
+                        wiggle: { '0%, 100%': { transform: 'rotate(0deg)' }, '25%': { transform: 'rotate(-5deg)' }, '75%': { transform: 'rotate(5deg)' } },
+                        shimmer: { '0%': { backgroundPosition: '-200% 0' }, '100%': { backgroundPosition: '200% 0' } }
+                    }
+                }
+            },
+            safelist: [
+                'text-emerald-600', 'dark:text-emerald-400',
+                'text-amber-600', 'dark:text-amber-400',
+                'text-red-600', 'dark:text-red-400',
+                'bg-emerald-100', 'dark:bg-emerald-900/30',
+                'bg-amber-100', 'dark:bg-amber-900/30',
+                'bg-red-100', 'dark:bg-red-900/30',
+                'from-emerald-500', 'to-emerald-400',
+                'from-amber-500', 'to-amber-400',
+                'from-red-500', 'to-red-400',
+                'from-emerald-400/10',
+                'from-amber-400/10',
+                'from-red-400/10'
+            ]
+        }
+    </script>
+
+    <!-- Fonte -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+    <!-- Libs -->
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', system-ui, sans-serif;
+            background:
+                radial-gradient(circle at 0% 0%, rgba(52, 131, 250, 0.06) 0%, transparent 40%),
+                radial-gradient(circle at 100% 100%, rgba(45, 50, 119, 0.04) 0%, transparent 40%),
+                #f8fafc;
+        }
+        .dark body, body.dark {
+            background:
+                radial-gradient(circle at 0% 0%, rgba(52, 131, 250, 0.06) 0%, transparent 40%),
+                radial-gradient(circle at 100% 100%, rgba(94, 234, 212, 0.03) 0%, transparent 40%),
+                #0f172a;
+        }
+
+        html.dark { color-scheme: dark; }
+
+        /* Glass card */
+        .glass-card {
+            backdrop-filter: blur(12px);
+            background: rgba(255, 255, 255, 0.7);
+            border: 1px solid rgba(226, 232, 240, 0.6);
+        }
+        .dark .glass-card {
+            background: rgba(15, 23, 42, 0.65);
+            border: 1px solid rgba(51, 65, 85, 0.5);
+        }
+
+        /* Tabs underline animado */
+        .tab-btn {
+            position: relative;
+            transition: color 0.2s;
+        }
+        .tab-btn::after {
+            content: '';
+            position: absolute;
+            bottom: -1px;
+            left: 50%;
+            width: 0;
+            height: 3px;
+            background: linear-gradient(90deg, #2563EB, #1E2A5A);
+            border-radius: 3px 3px 0 0;
+            transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            transform: translateX(-50%);
+        }
+        .tab-btn.active::after {
+            width: 80%;
+        }
+
+        /* Sparkline canvas */
+        .sparkline {
+            width: 100%;
+            height: 40px;
+        }
+
+        /* Hero card gradient border */
+        .hero-card {
+            position: relative;
+            overflow: hidden;
+        }
+        .hero-card::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(135deg, rgba(52, 131, 250, 0.08) 0%, transparent 50%, rgba(94, 234, 212, 0.06) 100%);
+            pointer-events: none;
+        }
+
+        /* Health indicator pulse */
+        .health-pulse {
+            position: relative;
+        }
+        .health-pulse::after {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border-radius: 50%;
+            border: 2px solid currentColor;
+            opacity: 0;
+            animation: healthPing 2s ease-out infinite;
+        }
+        @keyframes healthPing {
+            0% { opacity: 0.5; transform: scale(0.8); }
+            100% { opacity: 0; transform: scale(1.6); }
+        }
+
+        /* Logo wiggle on hover (easter egg sutil) */
+        .brand-logo {
+            transition: transform 0.3s;
+        }
+        .brand-logo:hover {
+            animation: wiggle 0.6s ease-in-out;
+        }
+        @keyframes wiggle {
+            0%, 100% { transform: rotate(3deg); }
+            25% { transform: rotate(-3deg); }
+            75% { transform: rotate(9deg); }
+        }
+
+        /* Skeleton loader */
+        .skeleton {
+            background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+            background-size: 200% 100%;
+            animation: shimmer 2s linear infinite;
+            border-radius: 8px;
+        }
+        .dark .skeleton {
+            background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
+            background-size: 200% 100%;
+        }
+
+        /* Scrollbar custom */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.4);
+            border-radius: 8px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(148, 163, 184, 0.6);
+        }
+
+        /* Modal show/hide */
+        #edit-modal.hide, #edit-modal.hidden { display: none; }
+        #edit-modal.show {
+            display: flex;
+            animation: fadeIn 0.2s ease-out;
+        }
+        #edit-modal.show > div {
+            animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        /* Drawer notifications */
+        #notifications-drawer {
+            transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        #notifications-drawer.closed {
+            transform: translateX(100%);
+        }
+        #notifications-drawer.open {
+            transform: translateX(0);
+        }
+
+        /* Tabela hover row */
+        .table-row-hover:hover .row-action-hover {
+            opacity: 1;
+        }
+        .row-action-hover {
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+
+        /* Smart highlights */
+        .current-month-row {
+            position: relative;
+        }
+        .current-month-row::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            width: 3px;
+            background: linear-gradient(180deg, #5EEAD4, #FBBF24);
+        }
+
+        /* ============================================================ */
+        /* MODAL DE TROCA DE SENHA                                       */
+        /* ============================================================ */
+        @keyframes modalIn {
+            from { opacity: 0; transform: scale(0.94) translateY(8px); }
+            to   { opacity: 1; transform: scale(1)    translateY(0); }
+        }
+        .animate-modal-in {
+            animation: modalIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes overlayIn {
+            from { opacity: 0; }
+            to   { opacity: 1; }
+        }
+        .animate-overlay-in {
+            animation: overlayIn 0.2s ease-out forwards;
+        }
+
+        /* Checklist regras */
+        .cp-rule.cp-rule-ok .cp-rule-icon { color: #10b981 !important; }
+        .cp-rule.cp-rule-ok .cp-rule-text { color: #059669 !important; }
+        .dark .cp-rule.cp-rule-ok .cp-rule-text { color: #34d399 !important; }
+        .cp-rule.cp-rule-fail .cp-rule-icon { color: #94a3b8 !important; }
+        .cp-rule.cp-rule-fail .cp-rule-text { color: #94a3b8 !important; }
+
+        .cp-input:focus {
+            box-shadow: 0 0 0 4px rgba(52, 131, 250, 0.12);
+        }
+
+        .cp-spinner {
+            width: 16px;
+            height: 16px;
+            border: 2.5px solid rgba(255, 255, 255, 0.3);
+            border-top-color: white;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        /* User dropdown */
+        #user-dropdown-menu {
+            transform-origin: top right;
+            animation: dropdownIn 0.15s ease-out;
+        }
+        @keyframes dropdownIn {
+            from { opacity: 0; transform: scale(0.95) translateY(-4px); }
+            to   { opacity: 1; transform: scale(1)    translateY(0); }
+        }
+
+        /* ==========================================
+           JANELA DE EDIÇÃO (READ-ONLY no dashboard)
+           ========================================== */
+        .janela-status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+        .janela-status-dot.aberta   { background: #10b981; animation: pulseJanela 2s ease-in-out infinite; }
+        .janela-status-dot.fechada  { background: #ef4444; }
+        .janela-status-dot.agendada { background: #f59e0b; animation: pulseJanela 2s ease-in-out infinite; }
+
+        @keyframes pulseJanela {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5); }
+            50%      { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+        }
+
+        #modal-janela-info.hidden { display: none; }
+        #modal-janela-info:not(.hidden) { display: flex; animation: fadeInModal 0.2s ease-out; }
+        @keyframes fadeInModal {
+            from { opacity: 0; }
+            to   { opacity: 1; }
+        }
+
+        /* Modal Confirmar Desvio */
+        #modal-confirm-desvio.hidden { display: none; }
+        #modal-confirm-desvio:not(.hidden) { display: flex; }
+
+        .desvio-badge {
+            display: inline-flex; align-items: center; gap: 4px;
+            padding: 2px 8px; border-radius: 6px;
+            font-weight: 700; font-size: 10px; text-transform: uppercase;
+        }
+        .desvio-badge.verde    { background: rgb(220 252 231); color: rgb(21 128 61); }
+        .desvio-badge.amarelo  { background: rgb(254 243 199); color: rgb(146 64 14); }
+        .desvio-badge.vermelho { background: rgb(254 226 226); color: rgb(153 27 27); }
+        .dark .desvio-badge.verde    { background: rgba(6, 78, 59, 0.5); color: rgb(134 239 172); }
+        .dark .desvio-badge.amarelo  { background: rgba(120, 53, 15, 0.5); color: rgb(253 224 71); }
+        .dark .desvio-badge.vermelho { background: rgba(127, 29, 29, 0.5); color: rgb(252 165 165); }
+
+        /* ===== ANÁLISE COMPARATIVA ===== */
+        .modo-comparacao-tab {
+            color: rgb(100 116 139);
+            background: transparent;
+            border: 1px solid transparent;
+        }
+        .modo-comparacao-tab:hover {
+            background: rgba(148, 163, 184, 0.1);
+            color: rgb(51 65 85);
+        }
+        .modo-comparacao-tab.active {
+            background: white;
+            color: rgb(52 131 250);
+            border-color: rgba(52, 131, 250, 0.2);
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+        }
+        .dark .modo-comparacao-tab {
+            color: rgb(148 163 184);
+        }
+        .dark .modo-comparacao-tab:hover {
+            background: rgba(51, 65, 85, 0.5);
+            color: rgb(226 232 240);
+        }
+        .dark .modo-comparacao-tab.active {
+            background: rgb(30 41 59);
+            color: rgb(96 165 250);
+            border-color: rgba(96, 165, 250, 0.3);
+        }
+
+        /* KPI Desvio - variantes de cor */
+        #kpi-comp-desvio.desvio-verde {
+            background: rgb(240 253 244);
+            border-color: rgba(16, 185, 129, 0.4);
+            color: rgb(4 120 87);
+        }
+        #kpi-comp-desvio.desvio-amarelo {
+            background: rgb(254 252 232);
+            border-color: rgba(234, 179, 8, 0.4);
+            color: rgb(146 64 14);
+        }
+        #kpi-comp-desvio.desvio-vermelho {
+            background: rgb(254 242 242);
+            border-color: rgba(239, 68, 68, 0.4);
+            color: rgb(153 27 27);
+        }
+        #kpi-comp-desvio.desvio-neutro {
+            background: white;
+            border-color: rgb(226 232 240);
+            color: rgb(71 85 105);
+        }
+        .dark #kpi-comp-desvio.desvio-verde {
+            background: rgba(6, 78, 59, 0.3);
+            border-color: rgba(16, 185, 129, 0.4);
+            color: rgb(134 239 172);
+        }
+        .dark #kpi-comp-desvio.desvio-amarelo {
+            background: rgba(113, 63, 18, 0.3);
+            border-color: rgba(234, 179, 8, 0.4);
+            color: rgb(253 224 71);
+        }
+        .dark #kpi-comp-desvio.desvio-vermelho {
+            background: rgba(127, 29, 29, 0.3);
+            border-color: rgba(239, 68, 68, 0.4);
+            color: rgb(252 165 165);
+        }
+        .dark #kpi-comp-desvio.desvio-neutro {
+            background: rgb(15 23 42);
+            border-color: rgb(51 65 85);
+            color: rgb(203 213 225);
+        }
+    </style>
+
+    <!-- Aplica tema antes do paint -->
+    <script>
+        (function() {
+            const saved = localStorage.getItem('theme');
+            if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('dark');
+            }
+        })();
+    </script>
+</head>
+<body class="text-slate-800 dark:text-slate-200 min-h-screen pb-12">
+
+    <!-- ========================================== -->
+    <!-- HEADER STICKY                                -->
+    <!-- ========================================== -->
+    <header class="sticky top-0 z-40 backdrop-blur-xl bg-white/80 dark:bg-slate-950/80 border-b border-slate-200/60 dark:border-slate-800/60">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16 gap-4">
+
+                <!-- Esquerda: Logo + Nome -->
+                <div class="flex items-center gap-3 flex-shrink-0">
+                    <div class="brand-logo inline-flex items-center justify-center w-10 h-10 rounded-xl bg-brand-yellow transform rotate-3 shadow-md">
+                        <span class="text-brand-blue text-xl font-black tracking-tight transform -rotate-3">A</span>
+                    </div>
+                    <div class="hidden sm:block">
+                        <h1 class="text-sm font-black text-brand-blue dark:text-white leading-tight">Forecast SST</h1>
+                        <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Dashboard</p>
+                    </div>
+                </div>
+
+                <!-- 🕐 STATUS DA JANELA DE EDIÇÃO (informativo) -->
+                    <button id="btn-janela-info" onclick="openJanelaInfoModal()"
+                            class="hidden sm:flex items-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-r from-slate-50 to-blue-50 dark:from-slate-800/60 dark:to-blue-900/20 hover:from-slate-100 hover:to-blue-100 dark:hover:from-slate-800 dark:hover:to-blue-900/40 border border-slate-200/60 dark:border-slate-700/60 transition-all"
+                            title="Status da janela de edição do forecast">
+                        <span id="janela-header-dot" class="janela-status-dot aberta"></span>
+                        <i data-lucide="calendar-clock" class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400"></i>
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                            Edição: <span id="janela-header-status" class="font-black">--</span>
+                        </span>
+                    </button>
+
+                    <!-- Mobile: só o dot -->
+                    <button onclick="openJanelaInfoModal()"
+                            class="sm:hidden p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 transition-colors relative">
+                        <i data-lucide="calendar-clock" class="w-4 h-4 text-slate-600 dark:text-slate-300"></i>
+                        <span id="janela-header-dot-mobile" class="janela-status-dot aberta absolute top-1 right-1"></span>
+                    </button>
+
+                <!-- Centro: CAD Switcher -->
+                <div class="flex-1 max-w-md">
+                    <label class="sr-only" for="cad-switcher">CAD</label>
+                    <div class="relative">
+                        <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                            <i data-lucide="warehouse" class="w-4 h-4 text-slate-400"></i>
+                        </div>
+                        <select id="cad-switcher"
+                                onchange="handleCADChange()"
+                                class="w-full pl-10 pr-9 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-brand-light-blue cursor-pointer appearance-none">
+                            <option value="ALL">Todos os meus CADs</option>
+                        </select>
+                        <div class="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
+                            <i data-lucide="chevrons-up-down" class="w-3.5 h-3.5 text-slate-400"></i>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Direita: Notif + Tema + User Dropdown -->
+                <div class="flex items-center gap-2 flex-shrink-0">
+
+                    <!-- Notificações -->
+                    <button onclick="toggleNotificationsPanel()"
+                            class="relative p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 transition-colors"
+                            aria-label="Notificações">
+                        <i data-lucide="bell" class="w-4 h-4 text-slate-600 dark:text-slate-300"></i>
+                        <span id="notifications-badge"
+                              class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center shadow-md ring-2 ring-white dark:ring-slate-950">0</span>
+                    </button>
+
+                    <!-- Tema -->
+                    <button onclick="toggleDarkMode()"
+                            class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 transition-colors"
+                            aria-label="Alternar tema">
+                        <i data-lucide="sun" class="w-4 h-4 hidden dark:inline text-yellow-400"></i>
+                        <i data-lucide="moon" class="w-4 h-4 inline dark:hidden text-slate-600"></i>
+                    </button>
+
+                    <!-- 🆕 USER DROPDOWN (substitui o user-info + logout antigos) -->
+                    <div class="relative" id="user-dropdown-wrapper">
+                        <button
+                            id="user-dropdown-trigger"
+                            type="button"
+                            onclick="toggleUserDropdown(event)"
+                            class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 transition-colors cursor-pointer"
+                            aria-haspopup="true"
+                            aria-expanded="false"
+                            title="Menu do usuário">
+                            <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-brand-blue to-brand-light-blue flex items-center justify-center text-white text-xs font-black flex-shrink-0">
+                                <i data-lucide="user" class="w-3.5 h-3.5"></i>
+                            </div>
+                            <div class="hidden md:block leading-tight text-left">
+                                <div id="nav-user-name" class="text-[11px] font-bold text-slate-700 dark:text-slate-200 max-w-[140px] truncate"></div>
+                                <div id="nav-user-role" class="text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"></div>
+                            </div>
+                            <i data-lucide="chevron-down" class="hidden md:inline w-3.5 h-3.5 text-slate-400 transition-transform" id="user-dropdown-chevron"></i>
+                        </button>
+
+                        <!-- Menu dropdown -->
+                        <div
+                            id="user-dropdown-menu"
+                            class="hidden absolute right-0 mt-2 w-60 rounded-xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-700 z-50 overflow-hidden"
+                            role="menu">
+
+                            <!-- Cabeçalho do dropdown -->
+                            <div class="px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
+                                <div class="text-xs font-bold text-slate-700 dark:text-slate-200 truncate" id="dropdown-user-name">—</div>
+                                <div class="text-[10px] text-slate-500 dark:text-slate-400 truncate" id="dropdown-user-email">—</div>
+                            </div>
+
+                            <!-- Itens -->
+                            <div class="py-1">
+                                <button
+                                    type="button"
+                                    onclick="openChangePasswordModal({ mode: 'voluntary' }); closeUserDropdown();"
+                                    class="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-left"
+                                    role="menuitem">
+                                    <i data-lucide="key-round" class="w-4 h-4 text-brand-light-blue"></i>
+                                    Trocar Senha
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onclick="logout()"
+                                    class="w-full flex items-center gap-2.5 px-4 py-2.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors text-left border-t border-slate-100 dark:border-slate-800"
+                                    role="menuitem">
+                                    <i data-lucide="log-out" class="w-4 h-4"></i>
+                                    Sair
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- TABS -->
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-slate-100 dark:border-slate-800">
+    <div class="flex items-center gap-1 -mb-px overflow-x-auto">
+        <button id="tab-btn-forecast"
+                onclick="switchDashboardTab('forecast')"
+                class="tab-btn active px-5 py-3 text-xs font-bold uppercase tracking-wider text-brand-light-blue dark:text-indigo-400 whitespace-nowrap">
+            <span class="flex items-center gap-2">
+                <i data-lucide="line-chart" class="w-3.5 h-3.5"></i>
+                Forecast
+            </span>
+        </button>
+        
+        <!-- 🆕 REPORTE DE CUSTOS -->
+        <button id="tab-btn-reporte"
+                onclick="window.location.href='/reporte'"
+                class="tab-btn px-5 py-3 text-xs font-bold uppercase tracking-wider text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 whitespace-nowrap">
+            <span class="flex items-center gap-2">
+                <i data-lucide="file-bar-chart" class="w-3.5 h-3.5"></i>
+                Reporte Mensal De Custos
+            </span>
+        </button>
+
+        <!-- Real x Plan FY — desabilitado temporariamente -->
+        <!-- <button id="tab-btn-rxp"
+                onclick="switchDashboardTab('rxp')"
+                class="tab-btn px-5 py-3 text-xs font-bold uppercase tracking-wider text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 whitespace-nowrap">
+            <span class="flex items-center gap-2">
+                <i data-lucide="trending-up" class="w-3.5 h-3.5"></i>
+                Real x Plan FY
+            </span>
+        </button> -->
+    </div>
+</div>
+
+    </header>
+
+<!-- ========================================== -->
+    <!-- MAIN CONTENT                                 -->
+    <!-- ========================================== -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- ========== TAB PANEL: FORECAST ========== -->
+        <section id="tab-panel-forecast" class="space-y-6 animate-fade-in">
+
+            <!-- Banner Gerente (só aparece se for Gerente) -->
+            <div id="gerente-banner" class="hidden">
+                <div class="glass-card rounded-2xl p-4 flex items-center gap-3 bg-gradient-to-r from-indigo-50/60 to-purple-50/60 dark:from-indigo-900/20 dark:to-purple-900/20 border-indigo-200/50 dark:border-indigo-800/40">
+                    <div class="p-2 rounded-xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400">
+                        <i data-lucide="eye" class="w-5 h-5"></i>
+                    </div>
+                    <div class="flex-1">
+                        <h3 class="text-sm font-black text-indigo-900 dark:text-indigo-200">Modo Leitura</h3>
+                        <p class="text-xs text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">Apenas leitura</p>
+                    </div>
+                    <div class="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/60 dark:bg-slate-900/60 text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                        <span class="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse"></span>
+                        Insights ativos
+                    </div>
+                </div>
+            </div>
+
+            <!-- KPI CARDS com sparklines -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+
+                <!-- KPI 1: Total Anual -->
+                <div class="glass-card rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow">
+                    <div class="flex items-start justify-between mb-3">
+                        <div>
+                           <p id="card-annual-label" class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Anual</p>
+<p id="card-annual-total" class="text-2xl font-black text-brand-blue dark:text-white mt-1">R$ 0,00</p>
+<p id="card-annual-subtitle" class="text-[10px] text-slate-400 dark:text-slate-500 italic mt-1">—</p>
+                        </div>
+                        <div class="p-2 rounded-lg bg-brand-blue/10 dark:bg-brand-light-blue/10 text-brand-blue dark:text-brand-light-blue">
+                            <i data-lucide="trending-up" class="w-4 h-4"></i>
+                        </div>
+                    </div>
+                    <canvas id="sparkline-annual" class="sparkline"></canvas>
+                </div>
+
+                <!-- KPI 2: Média Mensal -->
+                <div class="glass-card rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow">
+                    <div class="flex items-start justify-between mb-3">
+                        <div>
+                            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Média Mensal</p>
+                            <p id="card-monthly-avg" class="text-2xl font-black text-brand-blue dark:text-white mt-1">R$ 0,00</p>
+                        </div>
+                        <div class="p-2 rounded-lg bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400">
+                            <i data-lucide="bar-chart-3" class="w-4 h-4"></i>
+                        </div>
+                    </div>
+                    <canvas id="sparkline-avg" class="sparkline"></canvas>
+                </div>
+
+                <!-- KPI 3: Linhas -->
+                <div class="glass-card rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow">
+                    <div class="flex items-start justify-between mb-3">
+                        <div>
+                            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Registros</p>
+                            <p id="card-linhas-count" class="text-2xl font-black text-brand-blue dark:text-white mt-1">0</p>
+                        </div>
+                        <div class="p-2 rounded-lg bg-yellow-100 dark:bg-yellow-900/30 text-yellow-600 dark:text-yellow-400">
+                            <i data-lucide="layers" class="w-4 h-4"></i>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                        <span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Sincronizado em tempo real</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ========================================== -->
+            <!-- KPIs ORÇAMENTO 4+8                          -->
+            <!-- ========================================== -->
+            <div id="orcamento-section" class="space-y-3">
+
+                <!-- Header da seção -->
+<div class="flex items-center justify-between px-1">
+    <div class="flex items-center gap-2">
+        <div class="p-1.5 rounded-lg bg-gradient-to-br from-purple-100 to-indigo-100 dark:from-purple-900/40 dark:to-indigo-900/40 text-purple-600 dark:text-purple-400">
+            <i data-lucide="target" class="w-3.5 h-3.5"></i>
+        </div>
+        <div>
+            <h3 class="text-sm font-black text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                Orçamento Oficial
+                <span id="orcamento-ano-badge" class="px-2 py-0.5 rounded-md bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300 text-[9px] font-bold tracking-wider">2026</span>
+            </h3>
+            <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5" id="orcamento-subtitle">
+                Referência da controladoria
+            </p>
+            <!-- 🆕 ÚLTIMA ATUALIZAÇÃO -->
+            <div class="flex items-center gap-1 mt-0.5">
+                <i data-lucide="clock" class="w-3 h-3 text-slate-400"></i>
+                <span id="orcamento-ultima-atualizacao"
+                      class="text-[10px] text-slate-400 dark:text-slate-500 italic">
+                    Carregando...
+                </span>
+            </div>
+        </div>
+    </div>
+    <div class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        <i data-lucide="info" class="w-3 h-3"></i>
+        <span id="orcamento-context">Selecione um CAD</span>
+    </div>
+</div>
+
+                <!-- Cards (estado: COM orçamento) -->
+                <div id="orcamento-cards" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+                    <!-- Card 1: Orçamento Anual -->
+                    <div class="glass-card rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden">
+                        <div class="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-purple-400/10 to-transparent rounded-bl-full pointer-events-none"></div>
+                        <div class="relative flex items-start justify-between mb-2">
+                            <div>
+                                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Orçamento Anual - <strong>JAN/DEZ</strong> </p>
+                                <p id="orc-anual" class="text-2xl font-black text-purple-700 dark:text-purple-300 mt-1">R$ 0,00</p>
+                            </div>
+                            <div class="p-2 rounded-lg bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400">
+                                <i data-lucide="wallet" class="w-4 h-4"></i>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 mt-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <i data-lucide="calendar" class="w-3 h-3 text-slate-400"></i>
+                            <span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Teto definido pela controladoria</span>
+                        </div>
+                    </div>
+
+                    <!-- Card 2: Realizado YTD -->
+                    <div class="glass-card rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden">
+                        <div class="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-blue-400/10 to-transparent rounded-bl-full pointer-events-none"></div>
+                        <div class="relative flex items-start justify-between mb-2">
+                            <div>
+                                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Realizado YTD</p>
+                                <p id="orc-realizado" class="text-2xl font-black text-blue-700 dark:text-blue-300 mt-1">R$ 0,00</p>
+                            </div>
+                            <div class="p-2 rounded-lg bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400">
+                                <i data-lucide="receipt" class="w-4 h-4"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Estado vazio: CAD sem orçamento -->
+                <div id="orcamento-empty" class="hidden glass-card rounded-2xl p-6 border-dashed border-2 border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30">
+                    <div class="flex items-start gap-3">
+                        <div class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex-shrink-0">
+                            <i data-lucide="info" class="w-5 h-5"></i>
+                        </div>
+                        <div class="flex-1">
+                            <h4 class="text-sm font-bold text-slate-700 dark:text-slate-200">Sem orçamento definido</h4>
+                            <p id="orcamento-empty-msg" class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                Os KPIs ficam disponíveis assim que a controladoria publicar o orçamento deste CAD.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ========== VISÃO + BUSCA + EXPORT (Etapa 4A) ========== -->
+            <div class="glass-card rounded-2xl p-4 sm:p-5 shadow-sm">
+                <div class="flex flex-col lg:flex-row lg:items-center gap-4">
+
+                    <!-- Seletor de Visão -->
+                    <div class="flex items-center gap-2">
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 hidden sm:inline">Visão:</span>
+                        <div class="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+                            <button id="btn-visao-forecast"
+                                    onclick="setVisao('FORECAST')"
+                                    class="bg-indigo-600 text-white px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors">
+                                <span class="flex items-center gap-1.5">
+                                    <i data-lucide="line-chart" class="w-3 h-3"></i>
+                                    Forecast
+                                </span>
+                            </button>
+                            <button id="btn-visao-realizado"
+                                    onclick="setVisao('REALIZADO')"
+                                    class="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors hover:text-slate-800 dark:hover:text-slate-200">
+                                <span class="flex items-center gap-1.5">
+                                    <i data-lucide="check-circle-2" class="w-3 h-3"></i>
+                                    Realizado
+                                </span>
+                            </button>
+                            <button id="btn-visao-orcamento"
+                                    onclick="setVisao('ORCAMENTO')"
+                                    class="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors hover:text-slate-800 dark:hover:text-slate-200">
+                                <span class="flex items-center gap-1.5">
+                                    <i data-lucide="target" class="w-3 h-3"></i>
+                                    Orçamento
+                                </span>
+                            </button>
+                            <button id="btn-visao-sap"
+                                    onclick="setVisao('SAP')"
+                                    class="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors hover:text-slate-800 dark:hover:text-slate-200">
+                                <span class="flex items-center gap-1.5">
+                                    <i data-lucide="database" class="w-3 h-3"></i>
+                                    SAP
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="visao-context" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <i data-lucide="info" class="w-3 h-3"></i>
+                        <span id="visao-context-text">Projeção atual · editável</span>
+                    </div>
+                    <!-- 🆕 BADGES DE ÚLTIMA ATUALIZAÇÃO POR VISÃO -->
+<div id="ultima-atualizacao-badges"
+     class="hidden lg:flex items-center gap-2 text-[9px] font-semibold text-slate-400 dark:text-slate-500 flex-wrap">
+    <span class="flex items-center gap-1">
+        <span class="w-1.5 h-1.5 rounded-full bg-indigo-400"></span>
+        Forecast: <span id="badge-ult-forecast" class="font-bold text-slate-500 dark:text-slate-400 ml-1">—</span>
+    </span>
+    <span class="opacity-40">·</span>
+    <span class="flex items-center gap-1">
+        <span class="w-1.5 h-1.5 rounded-full bg-purple-400"></span>
+        Orçamento: <span id="badge-ult-orcamento" class="font-bold text-slate-500 dark:text-slate-400 ml-1">—</span>
+    </span>
+    <span class="opacity-40">·</span>
+    <span class="flex items-center gap-1">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+        Realizado: <span id="badge-ult-realizado" class="font-bold text-slate-500 dark:text-slate-400 ml-1">—</span>
+    </span>
+    <span class="opacity-40">·</span>
+    <!-- 🆕 SAP -->
+    <span class="flex items-center gap-1">
+        <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+        SAP: <span id="badge-ult-sap" class="font-bold text-slate-500 dark:text-slate-400 ml-1">—</span>
+    </span>
+</div>
+
+                    <!-- Busca -->
+                    <div class="flex-1 min-w-[200px]">
+                        <div class="relative">
+                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400"></i>
+                            </div>
+                            <input type="text"
+                                   id="table-search"
+                                   oninput="handleSearch()"
+                                   placeholder="Buscar por CAD ou categoria..."
+                                   class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold placeholder-slate-400 focus:outline-none focus:border-brand-light-blue transition-colors">
+                        </div>
+                    </div>
+
+                    <!-- Export -->
+                    <button onclick="exportToCSV()"
+                            class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors shadow-sm"
+                            title="Exportar visão atual em CSV">
+                        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                        <span>Exportar</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- ==================================== -->
+                <!-- 📊 CARD DE ANÁLISE COMPARATIVA        -->
+                <!-- (aparece só na visão FORECAST)       -->
+                <!-- ==================================== -->
+                <div id="comparacao-card" class="hidden mb-6 rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+
+                    <!-- Header + Seletor -->
+                    <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800">
+                        <div class="flex items-center justify-between gap-4 flex-wrap">
+                            <div class="flex items-center gap-2">
+                                <div class="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center">
+                                    <i data-lucide="git-compare-arrows" class="w-4 h-4 text-indigo-600 dark:text-indigo-400"></i>
+                                </div>
+                                <div>
+                                    <h3 class="text-sm font-black text-slate-800 dark:text-slate-200">Análise Comparativa</h3>
+                                    <p class="text-[10px] text-slate-500 dark:text-slate-400">Compare Forecast, Orçamento e Realizado</p>
+                                </div>
+                            </div>
+
+                            <!-- Tabs do modo -->
+                            <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-[11px] font-bold">
+                                <button data-modo="forecast" class="modo-comparacao-tab active flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all">
+                                    <i data-lucide="trending-up" class="w-3 h-3"></i>
+                                    Forecast
+                                </button>
+                                <button data-modo="forecast-vs-orcamento" class="modo-comparacao-tab flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all">
+                                    <i data-lucide="target" class="w-3 h-3"></i>
+                                    vs Orçamento
+                                </button>
+                                <button data-modo="forecast-vs-realizado" class="modo-comparacao-tab flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all">
+                                    <i data-lucide="activity" class="w-3 h-3"></i>
+                                    vs Realizado
+                                </button>
+                                <button data-modo="orcamento-vs-realizado" class="modo-comparacao-tab flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all">
+                                    <i data-lucide="scale" class="w-3 h-3"></i>
+                                    Orç vs Real
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- KPIs -->
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-3 p-5 bg-slate-50/50 dark:bg-slate-950/30">
+
+                        <!-- KPI A -->
+                        <div id="kpi-comp-a" class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3">
+                            <div class="flex items-center gap-1.5 mb-1">
+                                <span class="w-2 h-2 rounded-full bg-brand-light-blue"></span>
+                                <p class="text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400" id="kpi-comp-a-label">Forecast</p>
+                            </div>
+                            <p id="kpi-comp-a-valor" class="text-lg font-black text-slate-800 dark:text-slate-100">R$ 0</p>
+                            <p id="kpi-comp-a-sub" class="text-[9px] text-slate-400 mt-0.5">--</p>
+                        </div>
+
+                        <!-- KPI B -->
+                        <div id="kpi-comp-b" class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3">
+                            <div class="flex items-center gap-1.5 mb-1">
+                                <span class="w-2 h-2 rounded-full bg-purple-500"></span>
+                                <p class="text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400" id="kpi-comp-b-label">Orçamento</p>
+                            </div>
+                            <p id="kpi-comp-b-valor" class="text-lg font-black text-slate-800 dark:text-slate-100">R$ 0</p>
+                            <p id="kpi-comp-b-sub" class="text-[9px] text-slate-400 mt-0.5">--</p>
+                        </div>
+
+                        <!-- KPI C -->
+                        <div id="kpi-comp-c" class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3">
+                            <div class="flex items-center gap-1.5 mb-1">
+                                <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                                <p class="text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400" id="kpi-comp-c-label">Realizado</p>
+                            </div>
+                            <p id="kpi-comp-c-valor" class="text-lg font-black text-slate-800 dark:text-slate-100">R$ 0</p>
+                            <p id="kpi-comp-c-sub" class="text-[9px] text-slate-400 mt-0.5">--</p>
+                        </div>
+
+                        <!-- KPI Desvio -->
+                        <div id="kpi-comp-desvio" class="rounded-xl border p-3 transition-colors">
+                            <div class="flex items-center gap-1.5 mb-1">
+                                <i data-lucide="git-branch" class="w-3 h-3"></i>
+                                <p class="text-[9px] font-bold uppercase tracking-wider" id="kpi-comp-desvio-label">Desvio</p>
+                            </div>
+                            <p id="kpi-comp-desvio-valor" class="text-lg font-black">--</p>
+                            <p id="kpi-comp-desvio-sub" class="text-[9px] mt-0.5">--</p>
+                        </div>
+                    </div>
+                </div>
+
+            <!-- ========== GRÁFICOS ========== -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div class="glass-card rounded-2xl p-5 shadow-sm lg:col-span-2">
+                    <div class="flex items-center justify-between mb-4">
+                        <div>
+                            <h3 class="text-sm font-black text-slate-700 dark:text-slate-200">Tendência Mensal</h3>
+                            <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Distribuição do SST ao longo do ano</p>
+                        </div>
+                        <div class="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-[9px] font-bold uppercase tracking-wider">
+                            <span class="w-1.5 h-1.5 rounded-full bg-brand-light-blue"></span>
+                            <span class="text-slate-600 dark:text-slate-400">R$ por mês</span>
+                        </div>
+                    </div>
+                    <div class="h-64">
+                        <canvas id="trendChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="glass-card rounded-2xl p-5 shadow-sm">
+                    <div class="mb-4">
+                        <h3 class="text-sm font-black text-slate-700 dark:text-slate-200">Por Categoria</h3>
+                        <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Distribuição do total anual</p>
+                    </div>
+                    <div class="h-64">
+                        <canvas id="categoryChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ========== TABELA INTELIGENTE ========== -->
+            <div class="glass-card rounded-2xl shadow-sm overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                    <div>
+                        <h3 class="text-sm font-black text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                            <i data-lucide="table" class="w-4 h-4"></i>
+                            Detalhamento por Linha
+                        </h3>
+                        <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            <span class="inline-flex items-center gap-1">
+                                <span class="w-1 h-3 rounded-sm bg-gradient-to-b from-yellow-400 to-amber-500"></span>
+                                Mês atual destacado
+                            </span>
+                        </p>
+                    </div>
+                    <div class="hidden sm:flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        <i data-lucide="info" class="w-3 h-3"></i>
+                        Clique em ✏ para editar
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full">
+                        <thead id="forecast-table-headers"></thead>
+                        <tbody id="forecast-table-body"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ============================================== -->
+            <!-- 🆕 PAINEL "SUAS ATIVIDADES RECENTES" -->
+            <!-- ============================================== -->
+            <div class="glass-card rounded-2xl p-5 shadow-sm">
+                <!-- Cabeçalho do painel -->
+                <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+                    <div class="flex items-center gap-3">
+                        <div class="p-2 rounded-lg bg-brand-blue/10 dark:bg-brand-light-blue/10 text-brand-blue dark:text-brand-light-blue">
+                            <i data-lucide="activity" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <h3 class="text-base font-black text-slate-800 dark:text-slate-100">
+                                Suas Atividades Recentes
+                            </h3>
+                            <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                                Histórico das suas edições de Forecast e lançamentos de Gastos
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Configurador de quantidade + link "Ver tudo" -->
+                    <div class="flex items-center gap-2">
+                        <label class="text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                            Mostrar
+                        </label>
+                        <select
+                            id="atividade-limit-select"
+                            onchange="setAtividadeLimit(this.value)"
+                            class="text-xs font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            <option value="5">5 últimas</option>
+                            <option value="10">10 últimas</option>
+                            <option value="20">20 últimas</option>
+                            <option value="50">50 últimas</option>
+                        </select>
+
+                        <button
+                            onclick="switchDashboardTab('history')"
+                            class="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 ml-2">
+                            Ver tudo
+                            <i data-lucide="arrow-right" class="w-3 h-3"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Lista de atividades -->
+                <div id="atividade-recente-list" class="space-y-1 max-h-96 overflow-y-auto"></div>
+
+                <!-- Estado vazio -->
+                <div id="atividade-recente-empty" class="text-center py-8 text-slate-500 dark:text-slate-400">
+                    <div class="inline-flex p-3 rounded-full bg-slate-100 dark:bg-slate-800 mb-3">
+                        <i data-lucide="inbox" class="w-6 h-6 text-slate-400"></i>
+                    </div>
+                    <p class="text-sm font-semibold">Nenhuma atividade recente</p>
+                    <p class="text-[11px] mt-1">Suas edições de Forecast e lançamentos de Gastos aparecem aqui.</p>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- ========== TAB PANEL: SPENDING (LANÇAMENTOS) ========== -->
+        <section id="tab-panel-spending" class="hidden space-y-6 animate-fade-in">
+
+            <div class="glass-card rounded-2xl p-5 shadow-sm flex items-start gap-4 bg-gradient-to-r from-emerald-50/40 to-teal-50/40 dark:from-emerald-900/10 dark:to-teal-900/10">
+                <div class="p-3 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400">
+                    <i data-lucide="receipt" class="w-5 h-5"></i>
+                </div>
+                <div class="flex-1">
+                    <h2 class="text-base font-black text-slate-700 dark:text-slate-200">Registro de Gastos Reais</h2>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        Lançamentos de consumo de caixa que serão consolidados ao forecast. Os valores aqui registrados serão validados pela equipe de controle.
+                    </p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
+
+                <div class="lg:col-span-3 glass-card rounded-2xl p-5 shadow-sm">
+                    <div class="flex items-center gap-2 mb-4">
+                        <i data-lucide="plus-circle" class="w-4 h-4 text-emerald-600 dark:text-emerald-400"></i>
+                        <h3 class="text-sm font-black text-slate-700 dark:text-slate-200">Novo Lançamento</h3>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label for="gasto-cad" class="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1.5 tracking-wider">CAD</label>
+                            <select id="gasto-cad"
+                                    onchange="syncGastoCategorias()"
+                                    class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold focus:outline-none focus:border-brand-light-blue">
+                                <option value="">Selecione um CAD</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label for="gasto-mes" class="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1.5 tracking-wider">Mês</label>
+                            <select id="gasto-mes"
+                                    class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold focus:outline-none focus:border-brand-light-blue">
+                                <option value="">Selecione o mês</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label for="gasto-categoria" class="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1.5 tracking-wider">Categoria</label>
+                            <select id="gasto-categoria"
+                                    onchange="syncGastoSubCategorias()"
+                                    class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold focus:outline-none focus:border-brand-light-blue">
+                                <option value="">Selecione um CAD primeiro</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label for="gasto-sub-categoria" class="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1.5 tracking-wider">Sub-Categoria</label>
+                            <select id="gasto-sub-categoria"
+                                    class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold focus:outline-none focus:border-brand-light-blue">
+                                <option value="">Selecione uma categoria primeiro</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label for="gasto-amount" class="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1.5 tracking-wider">Valor (R$)</label>
+                            <div class="relative">
+                                <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400 text-xs font-bold">R$</div>
+                                <input type="text"
+                                    inputmode="decimal"
+                                    pattern="[\d.,]*"
+                                    id="gasto-amount"
+                                    placeholder="0,00"
+                                    class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold focus:outline-none focus:border-brand-light-blue">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label for="gasto-descricao" class="block text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mb-1.5 tracking-wider">Descrição</label>
+                            <input type="text"
+                                   id="gasto-descricao"
+                                   maxlength="200"
+                                   placeholder="Ex: Compra de EPIs para o time noturno"
+                                   class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold focus:outline-none focus:border-brand-light-blue">
+                        </div>
+                    </div>
+
+                    <button onclick="submitGastoReal()"
+                            class="mt-5 w-full py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all">
+                        <i data-lucide="check-circle" class="w-4 h-4"></i>
+                        Registrar Lançamento
+                    </button>
+                </div>
+
+                <div class="lg:col-span-2 glass-card rounded-2xl shadow-sm overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2">
+                        <i data-lucide="clock" class="w-4 h-4 text-slate-500"></i>
+                        <h3 class="text-sm font-black text-slate-700 dark:text-slate-200">Recentes</h3>
+                    </div>
+                    <div id="gastos-list" class="max-h-[480px] overflow-y-auto"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========== TAB PANEL: REAL x PLAN FY ========== -->
+        <section id="tab-panel-rxp" class="hidden space-y-6 animate-fade-in">
+
+          <div class="glass-card rounded-2xl p-5 shadow-sm">
+            <div class="flex items-start justify-between gap-4 flex-wrap">
+              <div>
+                <h2 class="text-base font-black text-slate-800 dark:text-white flex items-center gap-2">
+                  <i data-lucide="trending-up" class="w-5 h-5 text-indigo-500"></i>
+                  Real x Plan FY
+                </h2>
+                <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+                  Comparativo acumulado no ano — custo realizado vs orçamento planejado por CAD.
+                </p>
+              </div>
+              <div class="flex items-center gap-2">
+                <span id="rxp-last-update"
+                      class="hidden items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400
+                             bg-slate-100 dark:bg-slate-800 rounded-full px-3 py-1">
+                  <i data-lucide="clock" class="w-3 h-3"></i>
+                  <span id="rxp-last-update-text">—</span>
+                </span>
+                <button id="rxp-btn-refresh" onclick="loadRealXPlanFY()"
+                        class="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-bold
+                               rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white
+                               transition-colors shadow-sm">
+                  <i data-lucide="refresh-cw" id="rxp-icon-refresh" class="w-4 h-4"></i>
+                  Atualizar
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Loading -->
+          <div id="rxp-loading"
+               class="hidden flex-col items-center justify-center py-16 gap-3
+                      text-slate-400 dark:text-slate-500">
+            <i data-lucide="loader-2" class="w-8 h-8 animate-spin"></i>
+            <span class="text-sm">Carregando dados…</span>
+          </div>
+
+          <!-- Erro -->
+          <div id="rxp-error"
+               class="hidden items-center gap-3 p-4 rounded-xl
+                      bg-red-50 dark:bg-red-900/20
+                      border border-red-200 dark:border-red-800
+                      text-red-700 dark:text-red-400 text-sm">
+            <i data-lucide="alert-triangle" class="w-5 h-5 flex-shrink-0"></i>
+            <span id="rxp-error-msg">Erro ao carregar dados.</span>
+          </div>
+
+          <!-- Conteúdo -->
+          <div id="rxp-content" class="hidden space-y-5">
+
+            <!-- KPIs -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div class="glass-card rounded-2xl p-5 shadow-sm flex items-start gap-4">
+                <span class="p-2.5 rounded-xl bg-blue-100 dark:bg-blue-900/40 flex-shrink-0">
+                  <i data-lucide="wallet" class="w-5 h-5 text-blue-600 dark:text-blue-400"></i>
+                </span>
+                <div class="min-w-0">
+                  <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Total Real FY</p>
+                  <p id="rxp-kpi-real" class="text-xl font-black text-slate-800 dark:text-white mt-0.5 truncate">—</p>
+                  <p class="text-[10px] text-slate-400 mt-0.5">Custo realizado acumulado</p>
+                </div>
+              </div>
+
+              <div class="glass-card rounded-2xl p-5 shadow-sm flex items-start gap-4">
+                <span class="p-2.5 rounded-xl bg-purple-100 dark:bg-purple-900/40 flex-shrink-0">
+                  <i data-lucide="bar-chart-2" class="w-5 h-5 text-purple-600 dark:text-purple-400"></i>
+                </span>
+                <div class="min-w-0">
+                  <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Total Plan FY</p>
+                  <p id="rxp-kpi-plan" class="text-xl font-black text-slate-800 dark:text-white mt-0.5 truncate">—</p>
+                  <p class="text-[10px] text-slate-400 mt-0.5">Orçamento planejado no ano</p>
+                </div>
+              </div>
+
+              <div class="glass-card rounded-2xl p-5 shadow-sm flex items-start gap-4">
+                <span id="rxp-kpi-delta-icon-wrap"
+                      class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-700/50 flex-shrink-0">
+                  <i data-lucide="trending-up" id="rxp-kpi-delta-icon"
+                     class="w-5 h-5 text-slate-500 dark:text-slate-400"></i>
+                </span>
+                <div class="min-w-0">
+                  <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Δ Total (Real − Plan)</p>
+                  <p id="rxp-kpi-delta" class="text-xl font-black mt-0.5 truncate text-slate-500 dark:text-slate-400">—</p>
+                  <p id="rxp-kpi-delta-pct" class="text-[10px] text-slate-400 mt-0.5">—</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Busca + Filtros + Export -->
+            <div class="glass-card rounded-2xl p-4 shadow-sm">
+              <div class="flex flex-col sm:flex-row gap-3 flex-wrap">
+                <div class="relative flex-1 min-w-[160px]">
+                  <i data-lucide="search"
+                     class="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5
+                            text-slate-400 pointer-events-none"></i>
+                  <input id="rxp-search" type="text" placeholder="Buscar por CAD…"
+                         oninput="filterRealXPlan()"
+                         class="w-full pl-8 pr-4 py-2 text-xs rounded-lg
+                                bg-slate-50 dark:bg-slate-800
+                                border border-slate-200 dark:border-slate-700
+                                text-slate-800 dark:text-slate-200
+                                focus:outline-none focus:border-indigo-500 transition" />
+                </div>
+                <div class="relative min-w-[180px]">
+                  <i data-lucide="layers"
+                     class="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5
+                            text-slate-400 pointer-events-none"></i>
+                  <select id="rxp-filter-cluster"
+                          onchange="filterRealXPlan()"
+                          class="w-full pl-8 pr-4 py-2 text-xs rounded-lg appearance-none
+                                 bg-slate-50 dark:bg-slate-800
+                                 border border-slate-200 dark:border-slate-700
+                                 text-slate-800 dark:text-slate-200
+                                 focus:outline-none focus:border-indigo-500 transition cursor-pointer">
+                    <option value="">Todos os clusters</option>
+                  </select>
+                </div>
+                <div class="flex items-center gap-2 ml-auto">
+                  <div class="flex items-center gap-1.5 text-xs text-slate-400 px-1">
+                    <i data-lucide="list" class="w-3.5 h-3.5"></i>
+                    <span id="rxp-row-count">0 CADs</span>
+                  </div>
+                  <button onclick="exportRealXPlanCSV()"
+                          class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold
+                                 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white
+                                 transition-colors shadow-sm">
+                    <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                    Export CSV
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tabela -->
+            <div class="glass-card rounded-2xl shadow-sm overflow-hidden">
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs" id="rxp-table">
+                  <thead>
+                    <tr class="border-b border-slate-100 dark:border-slate-800
+                               bg-slate-50 dark:bg-slate-800/60">
+                      <th onclick="sortRealXPlan('cad')"
+                          class="text-left px-4 py-3 font-bold uppercase tracking-wider
+                                 text-slate-500 cursor-pointer select-none
+                                 hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors whitespace-nowrap">
+                        <span class="flex items-center gap-1">CAD
+                          <span id="rxp-sort-cad" class="opacity-0">
+                            <i data-lucide="chevrons-up-down" class="w-3 h-3"></i>
+                          </span>
+                        </span>
+                      </th>
+                      <th onclick="sortRealXPlan('cluster')"
+                          class="text-left px-4 py-3 font-bold uppercase tracking-wider
+                                 text-slate-500 cursor-pointer select-none
+                                 hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors whitespace-nowrap">
+                        <span class="flex items-center gap-1">Cluster
+                          <span id="rxp-sort-cluster" class="opacity-0">
+                            <i data-lucide="chevrons-up-down" class="w-3 h-3"></i>
+                          </span>
+                        </span>
+                      </th>
+                      <th onclick="sortRealXPlan('real')"
+                          class="text-right px-4 py-3 font-bold uppercase tracking-wider
+                                 text-slate-500 cursor-pointer select-none
+                                 hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors whitespace-nowrap">
+                        <span class="flex items-center justify-end gap-1">Real FY
+                          <span id="rxp-sort-real" class="opacity-0">
+                            <i data-lucide="chevrons-up-down" class="w-3 h-3"></i>
+                          </span>
+                        </span>
+                      </th>
+                      <th onclick="sortRealXPlan('plan')"
+                          class="text-right px-4 py-3 font-bold uppercase tracking-wider
+                                 text-slate-500 cursor-pointer select-none
+                                 hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors whitespace-nowrap">
+                        <span class="flex items-center justify-end gap-1">Plan FY
+                          <span id="rxp-sort-plan" class="opacity-0">
+                            <i data-lucide="chevrons-up-down" class="w-3 h-3"></i>
+                          </span>
+                        </span>
+                      </th>
+                      <th onclick="sortRealXPlan('delta')"
+                          class="text-right px-4 py-3 font-bold uppercase tracking-wider
+                                 text-slate-500 cursor-pointer select-none
+                                 hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors whitespace-nowrap">
+                        <span class="flex items-center justify-end gap-1">Δ (R$)
+                          <span id="rxp-sort-delta" class="opacity-0">
+                            <i data-lucide="chevrons-up-down" class="w-3 h-3"></i>
+                          </span>
+                        </span>
+                      </th>
+                      <th onclick="sortRealXPlan('deltaPct')"
+                          class="text-right px-4 py-3 font-bold uppercase tracking-wider
+                                 text-slate-500 cursor-pointer select-none
+                                 hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors whitespace-nowrap">
+                        <span class="flex items-center justify-end gap-1">Δ (%)
+                          <span id="rxp-sort-deltaPct" class="opacity-0">
+                            <i data-lucide="chevrons-up-down" class="w-3 h-3"></i>
+                          </span>
+                        </span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody id="rxp-tbody" class="divide-y divide-slate-100 dark:divide-slate-800"></tbody>
+                  <tfoot id="rxp-tfoot"></tfoot>
+                </table>
+              </div>
+              <div id="rxp-empty"
+                   class="hidden flex-col items-center justify-center py-12 gap-2
+                          text-slate-400 dark:text-slate-500">
+                <i data-lucide="search-x" class="w-8 h-8"></i>
+                <span class="text-sm">Nenhum CAD encontrado para "<span id="rxp-empty-term"></span>"</span>
+              </div>
+            </div>
+
+          </div><!-- /#rxp-content -->
+
+        </section>
+        <!-- ════ FIM REAL x PLAN FY ════ -->
+
+        <!-- ========== TAB PANEL: HISTORY ========== -->
+        <section id="tab-panel-history" class="hidden space-y-6 animate-fade-in">
+
+            <div class="glass-card rounded-2xl p-5 shadow-sm flex items-start gap-4 bg-gradient-to-r from-amber-50/40 to-orange-50/40 dark:from-amber-900/10 dark:to-orange-900/10">
+                <div class="p-3 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400">
+                    <i data-lucide="history" class="w-5 h-5"></i>
+                </div>
+                <div class="flex-1">
+                    <h2 class="text-base font-black text-slate-700 dark:text-slate-200">Trilha de Auditoria</h2>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        Histórico completo de alterações no forecast. Cada operação fica registrada com operador, justificativa e impacto.
+                    </p>
+                </div>
+            </div>
+
+            <div class="glass-card rounded-2xl shadow-sm overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800">
+                    <h3 class="text-sm font-black text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                        <i data-lucide="list" class="w-4 h-4"></i>
+                        Operações Recentes
+                    </h3>
+                </div>
+                <div id="logs-list" class="max-h-[600px] overflow-y-auto">
+                    <div class="text-center py-16 text-slate-400">
+                        <i data-lucide="inbox" class="w-10 h-10 mx-auto mb-3 opacity-40"></i>
+                        <p class="text-sm font-semibold">Carregando histórico...</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ========================================== -->
+    <!-- MODAL DE EDIÇÃO                              -->
+    <!-- ========================================== -->
+    <div id="edit-modal" class="hide fixed inset-0 z-[9990] items-center justify-center p-4">
+        <div class="absolute inset-0 bg-slate-950/70 backdrop-blur-md" onclick="closeModal()"></div>
+
+        <div class="relative w-full max-w-3xl max-h-[90vh] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl overflow-hidden flex flex-col">
+
+            <div class="relative px-6 py-5 bg-gradient-to-br from-brand-blue via-indigo-700 to-brand-light-blue text-white overflow-hidden">
+                <div class="absolute inset-0 opacity-20" style="background-image: radial-gradient(circle at 30% 50%, rgba(255,230,0,0.3) 0%, transparent 50%);"></div>
+
+                <div class="relative flex items-start justify-between gap-4">
+                    <div class="flex-1 min-w-0">
+                        <p class="text-[10px] font-bold uppercase tracking-widest text-yellow-300 mb-1">✏ Editar Forecast</p>
+                        <h2 id="modal-title" class="text-xl sm:text-2xl font-black leading-tight truncate"></h2>
+                        <p id="modal-subtitle" class="text-xs text-white/80 mt-1"></p>
+                    </div>
+                    <button onclick="closeModal()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors flex-shrink-0" aria-label="Fechar">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+
+                <div class="relative mt-4 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/10 backdrop-blur-sm text-[10px] font-bold uppercase tracking-wider">
+                    <span class="w-1.5 h-1.5 rounded-full bg-yellow-300 animate-pulse"></span>
+                    Sua proposta será enviada para validação
+                </div>
+            </div>
+
+            <div class="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+
+                <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900/40 flex items-start gap-2">
+                    <i data-lucide="info" class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"></i>
+                    <p class="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">
+                        Meses passados aparecem desabilitados — só é possível ajustar o mês corrente e os futuros.
+                    </p>
+                </div>
+
+                <div>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-3 flex items-center gap-2">
+                        <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+                        Valores Mensais
+                    </h4>
+                    <div id="modal-inputs" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3"></div>
+                </div>
+
+                <div>
+                    <label for="modal-justificativa" class="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2 flex items-center gap-2">
+                        <i data-lucide="message-square" class="w-3.5 h-3.5"></i>
+                        Comentarios 
+                        <span class="text-red-500 normal-case text-[10px] font-semibold">obrigatória</span>
+                    </label>
+                    <textarea id="modal-justificativa"
+                              rows="3"
+                              maxlength="500"
+                              oninput="updateJustCharCount()"
+                              placeholder="Explique o motivo desta alteração para que o validador entenda o contexto..."
+                              class="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium focus:outline-none focus:border-brand-light-blue resize-none"></textarea>
+                    <div class="flex justify-between items-center mt-1.5">
+                        <p class="text-[10px] text-slate-400 italic">Esta informação ficará registrada no log permanente.</p>
+                        <p class="text-[10px] font-bold text-slate-500">
+                            <span id="just-char-count">0</span>/500
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex items-center justify-between gap-3">
+                <button onclick="closeModal()" class="px-5 py-2.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold transition-colors">
+                    Cancelar
+                </button>
+                <button onclick="handleModalSubmit()" class="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-brand-blue to-brand-light-blue hover:from-indigo-800 hover:to-blue-600 text-white text-xs font-bold shadow-lg shadow-indigo-500/30 transition-all">
+                    <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                    Enviar Proposta
+                </button>
+            </div>
+        </div>
+    </div>
+    <!-- ============================================ -->
+    <!-- MODAL: CONFIRMAR SOLICITAÇÃO (com Desvios)   -->
+    <!-- ============================================ -->
+    <div id="modal-confirm-desvio" class="hidden fixed inset-0 z-[9995] items-center justify-center p-4">
+        <div class="absolute inset-0 bg-slate-950/70 backdrop-blur-md" onclick="fecharModalConfirmDesvio()"></div>
+
+        <div class="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+
+            <!-- Header -->
+            <div class="px-6 py-5 bg-gradient-to-br from-indigo-600 via-blue-600 to-cyan-600 text-white">
+                <div class="flex items-start justify-between gap-4">
+                    <div class="flex-1 min-w-0">
+                        <p class="text-[10px] font-bold uppercase tracking-widest text-white/80 mb-1 flex items-center gap-1.5">
+                            <i data-lucide="alert-triangle" class="w-3 h-3"></i>
+                            Revisão de Desvios vs Orçamento
+                        </p>
+                        <h2 class="text-xl font-black leading-tight">Confirmar Solicitação</h2>
+                        <p id="confirm-desvio-subtitle" class="text-xs text-white/90 mt-1">Analise antes de enviar para validação</p>
+                    </div>
+                    <button onclick="fecharModalConfirmDesvio()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors flex-shrink-0">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Resumo Categoria -->
+            <div class="px-6 py-3 bg-slate-50 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800">
+                <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Item editado</div>
+                <div id="confirm-desvio-item" class="text-sm font-black text-slate-800 dark:text-slate-200">--</div>
+            </div>
+
+            <!-- KPIs -->
+            <div class="grid grid-cols-3 gap-2 px-6 py-3 bg-slate-50/50 dark:bg-slate-800/20 border-b border-slate-100 dark:border-slate-800">
+                <div class="text-center">
+                    <div class="text-[9px] font-bold uppercase text-emerald-600">Dentro</div>
+                    <div id="confirm-desvio-kpi-verde" class="text-lg font-black text-emerald-600">0</div>
+                </div>
+                <div class="text-center">
+                    <div class="text-[9px] font-bold uppercase text-amber-600">Atenção</div>
+                    <div id="confirm-desvio-kpi-amarelo" class="text-lg font-black text-amber-600">0</div>
+                </div>
+                <div class="text-center">
+                    <div class="text-[9px] font-bold uppercase text-red-600">Crítico</div>
+                    <div id="confirm-desvio-kpi-vermelho" class="text-lg font-black text-red-600">0</div>
+                </div>
+            </div>
+
+            <!-- Tabela de Desvios -->
+            <div class="flex-1 overflow-y-auto px-6 py-4">
+                <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
+                    <i data-lucide="table" class="w-3 h-3"></i>
+                    Alterações por mês
+                </div>
+
+                <div class="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                    <table class="w-full text-xs">
+                        <thead class="bg-slate-100 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400">
+                            <tr>
+                                <th class="py-2 px-3 text-left font-bold uppercase text-[9px]">Mês</th>
+                                <th class="py-2 px-3 text-right font-bold uppercase text-[9px]">Anterior</th>
+                                <th class="py-2 px-3 text-right font-bold uppercase text-[9px]">Novo</th>
+                                <th class="py-2 px-3 text-right font-bold uppercase text-[9px]">Orçamento</th>
+                                <th class="py-2 px-3 text-right font-bold uppercase text-[9px]">Desvio</th>
+                                <th class="py-2 px-3 text-center font-bold uppercase text-[9px]">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="confirm-desvio-tbody" class="divide-y divide-slate-100 dark:divide-slate-800">
+                            <!-- Preenchido via JS -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Alerta faixas -->
+                <div id="confirm-desvio-alerta" class="hidden mt-3 rounded-xl p-3 text-xs flex items-start gap-2">
+                    <i data-lucide="info" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
+                    <span id="confirm-desvio-alerta-text"></span>
+                </div>
+
+                <!-- Justificativa (echo) -->
+                <div class="mt-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 p-3 border border-slate-200 dark:border-slate-700">
+                    <div class="text-[9px] font-bold uppercase text-slate-500 mb-1">Justificativa</div>
+                    <div id="confirm-desvio-just" class="text-xs text-slate-700 dark:text-slate-300 italic">--</div>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex items-center justify-between gap-3">
+                <p class="text-[10px] text-slate-400 italic flex-1">
+                    <i data-lucide="shield-check" class="w-3 h-3 inline"></i>
+                    Deseja continuar?
+                
+                </p>
+                <button onclick="fecharModalConfirmDesvio()" class="px-5 py-2.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold uppercase transition-colors">
+                    Cancelar
+                </button>
+                <button id="btn-confirmar-envio-desvio" onclick="confirmarEnvioComDesvios()" class="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-bold uppercase shadow-lg shadow-emerald-500/30 transition-all">
+                    <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                    Confirmar Envio
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 🆕 MODAL DE TROCA DE SENHA                   -->
+    <!-- ========================================== -->
+    <div id="change-password-modal" class="hidden fixed inset-0 z-[9995] items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="change-password-title">
+
+        <!-- Overlay -->
+        <div id="change-password-overlay" class="absolute inset-0 bg-slate-900/75 backdrop-blur-sm animate-overlay-in"></div>
+
+        <!-- Modal -->
+        <div class="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden animate-modal-in">
+
+            <!-- Header -->
+            <div class="px-6 pt-6 pb-4 border-b border-slate-100 dark:border-slate-800">
+                <div class="flex items-start gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-brand-light-blue/10 dark:bg-brand-light-blue/20 flex items-center justify-center flex-shrink-0">
+                        <i data-lucide="key-round" class="w-5 h-5 text-brand-light-blue"></i>
+                    </div>
+                    <div class="flex-1">
+                        <h2 id="change-password-title" class="text-base font-black text-slate-800 dark:text-white">Alterar Senha</h2>
+                        <p id="change-password-subtitle" class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Crie uma nova senha segura para sua conta.</p>
+                    </div>
+                </div>
+
+                <!-- Aviso de troca obrigatória -->
+                <div id="change-password-force-warning" class="hidden mt-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900/40">
+                    <div class="flex items-start gap-2">
+                        <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"></i>
+                        <p class="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                            Sua senha precisa ser atualizada antes de continuar usando o sistema.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Form -->
+            <form id="change-password-form" class="px-6 py-5 space-y-4">
+
+                <!-- Erro inline -->
+                <div id="change-password-error" class="hidden p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-900/50">
+                    <div class="flex items-start gap-2">
+                        <i data-lucide="alert-circle" class="w-4 h-4 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5"></i>
+                        <p id="change-password-error-msg" class="text-xs font-semibold text-red-700 dark:text-red-300"></p>
+                    </div>
+                </div>
+
+                <!-- Sucesso inline -->
+                <div id="change-password-success" class="hidden p-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-900/50">
+                    <div class="flex items-start gap-2">
+                        <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0 mt-0.5"></i>
+                        <p class="text-xs font-semibold text-emerald-700 dark:text-emerald-300">Senha alterada com sucesso!</p>
+                    </div>
+                </div>
+
+                <!-- Senha Atual -->
+                <div>
+                    <label for="cp-current" class="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5 tracking-wide">Senha padrão definida pelo sistema</label>
+                    <div class="relative">
+                        <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                            <i data-lucide="lock" class="w-4 h-4 text-slate-400"></i>
+                        </div>
+                        <input type="password" id="cp-current" name="cp-current" required autocomplete="current-password" placeholder="••••••••"
+                            class="cp-input w-full pl-10 pr-12 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-brand-light-blue transition-all">
+                        <button type="button" onclick="cpToggleVisibility('cp-current')" class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200" tabindex="-1">
+                            <i data-lucide="eye" class="w-4 h-4 pointer-events-none"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Nova Senha -->
+                <div>
+                    <label for="cp-new" class="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5 tracking-wide">Nova Senha</label>
+                    <div class="relative">
+                        <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                            <i data-lucide="lock" class="w-4 h-4 text-slate-400"></i>
+                        </div>
+                        <input type="password" id="cp-new" name="cp-new" required autocomplete="new-password" placeholder="••••••••"
+                            class="cp-input w-full pl-10 pr-12 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-brand-light-blue transition-all">
+                        <button type="button" onclick="cpToggleVisibility('cp-new')" class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200" tabindex="-1">
+                            <i data-lucide="eye" class="w-4 h-4 pointer-events-none"></i>
+                        </button>
+                    </div>
+
+                    <!-- Checklist de regras -->
+                    <div id="cp-rules" class="mt-2.5 space-y-1">
+                        <div class="cp-rule cp-rule-fail flex items-center gap-1.5 text-[11px]" data-rule="length">
+                            <i data-lucide="circle" class="w-3 h-3 cp-rule-icon"></i>
+                            <span class="cp-rule-text font-semibold">Pelo menos 8 caracteres</span>
+                        </div>
+                        <div class="cp-rule cp-rule-fail flex items-center gap-1.5 text-[11px]" data-rule="letter">
+                            <i data-lucide="circle" class="w-3 h-3 cp-rule-icon"></i>
+                            <span class="cp-rule-text font-semibold">Contém pelo menos uma letra</span>
+                        </div>
+                        <div class="cp-rule cp-rule-fail flex items-center gap-1.5 text-[11px]" data-rule="number">
+                            <i data-lucide="circle" class="w-3 h-3 cp-rule-icon"></i>
+                            <span class="cp-rule-text font-semibold">Contém pelo menos um número</span>
+                        </div>
+                        <div class="cp-rule cp-rule-fail flex items-center gap-1.5 text-[11px]" data-rule="different">
+                            <i data-lucide="circle" class="w-3 h-3 cp-rule-icon"></i>
+                            <span class="cp-rule-text font-semibold">Diferente da senha atual</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Confirmar -->
+                <div>
+                    <label for="cp-confirm" class="block text-[11px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1.5 tracking-wide">Confirmar Nova Senha</label>
+                    <div class="relative">
+                        <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                            <i data-lucide="lock" class="w-4 h-4 text-slate-400"></i>
+                        </div>
+                        <input type="password" id="cp-confirm" name="cp-confirm" required autocomplete="new-password" placeholder="••••••••"
+                            class="cp-input w-full pl-10 pr-12 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-brand-light-blue transition-all">
+                        <button type="button" onclick="cpToggleVisibility('cp-confirm')" class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200" tabindex="-1">
+                            <i data-lucide="eye" class="w-4 h-4 pointer-events-none"></i>
+                        </button>
+                    </div>
+                    <div id="cp-confirm-status" class="hidden mt-1.5 text-[11px] font-semibold"></div>
+                </div>
+
+                <!-- Botões -->
+                <div class="flex items-center justify-end gap-2 pt-2">
+                    <button type="button" id="cp-btn-cancel" onclick="handleChangePasswordCancel()"
+                        class="px-4 py-2 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors">
+                        <span id="cp-btn-cancel-label">Cancelar</span>
+                    </button>
+                    <button type="submit" id="cp-btn-submit" disabled
+                        class="px-4 py-2 rounded-lg text-xs font-bold text-white bg-gradient-to-r from-brand-blue to-brand-light-blue hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-2">
+                        <span id="cp-btn-submit-label">Salvar nova senha</span>
+                        <span id="cp-btn-submit-loading" class="hidden items-center gap-2">
+                            <span class="cp-spinner"></span>
+                            Salvando...
+                        </span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- DRAWER DE NOTIFICAÇÕES                       -->
+    <!-- ========================================== -->
+    <div id="notifications-panel" class="hidden fixed inset-0 z-[9985]">
+        <div class="absolute inset-0 bg-slate-950/40 backdrop-blur-sm" onclick="toggleNotificationsPanel()"></div>
+
+        <aside id="notifications-drawer" class="absolute top-0 right-0 bottom-0 w-full sm:w-96 bg-white dark:bg-slate-950 shadow-2xl border-l border-slate-200 dark:border-slate-800 flex flex-col">
+
+            <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-gradient-to-r from-indigo-50 to-purple-50 dark:from-indigo-950/40 dark:to-purple-950/40">
+                <div class="flex items-center gap-3">
+                    <div class="p-2 rounded-xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400">
+                        <i data-lucide="bell" class="w-4 h-4"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-sm font-black text-slate-700 dark:text-slate-200">Notificações</h3>
+                    </div>
+                </div>
+                <button onclick="toggleNotificationsPanel()" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors" aria-label="Fechar">
+                    <i data-lucide="x" class="w-4 h-4 text-slate-500"></i>
+                </button>
+            </div>
+
+            <div id="notifications-empty" class="hidden flex-1 flex flex-col items-center justify-center p-8 text-center">
+                <div class="p-4 rounded-full bg-slate-100 dark:bg-slate-800 mb-4">
+                    <i data-lucide="bell-off" class="w-8 h-8 text-slate-400"></i>
+                </div>
+                <h4 class="text-sm font-bold text-slate-600 dark:text-slate-300 mb-1">Sem notificações</h4>
+                <p class="text-xs text-slate-400 dark:text-slate-500 max-w-xs">
+                    Você verá aqui atualizações sobre suas propostas, aprovações e eventos do sistema.
+                </p>
+            </div>
+
+            <div id="notifications-list" class="flex-1 overflow-y-auto"></div>
+
+            <div class="px-5 py-3 border-t border-slate-100 dark:border-slate-800 text-center">
+                <p class="text-[10px] text-slate-400 dark:text-slate-500">
+                    As notificações são marcadas como lidas automaticamente ao abrir
+                </p>
+            </div>
+        </aside>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- FOOTER DISCRETO                              -->
+    <!-- ========================================== -->
+    <footer class="fixed bottom-0 left-0 right-0 z-30 pointer-events-none">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-2">
+        <div class="flex items-center justify-between text-[9px] font-semibold text-slate-400 dark:text-slate-600">
+
+            <!-- Esquerda: versão + sync -->
+            <div class="flex items-center gap-2 pointer-events-auto">
+                <span>Forecast SST v1.0</span>
+                <span class="opacity-40">·</span>
+                <span id="footer-last-sync">⚡ Tempo real ativo</span>
+            </div>
+
+            <!-- Centro: 🆕 última atualização -->
+            <div id="footer-ultima-atualizacao"
+                 class="hidden sm:flex items-center gap-1.5 pointer-events-auto">
+                <i data-lucide="clock" class="w-3 h-3"></i>
+                <span id="footer-ultima-atualizacao-texto">—</span>
+            </div>
+
+            <!-- Direita: copyright -->
+            <div class="hidden sm:block pointer-events-auto opacity-60">
+                © 2026 Acme Logística Brasil
+            </div>
+        </div>
+    </div>
+</footer>
+
+    <!-- ========================================== -->
+    <!-- SCRIPTS                                      -->
+    <!-- ========================================== -->
+    <script src="{{ url_for('static', filename='js/common.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+
+    <script>
+        // Renderiza ícones iniciais
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+
+        // ==========================================
+        // PATCH: ativa banner Gerente (com bug corrigido)
+        // ==========================================
+        const observerUserName = new MutationObserver(() => {
+            const nameEl = document.getElementById('nav-user-name');
+            if (nameEl && nameEl.textContent.trim() !== '' && window.AppCommon?.currentUser) {
+                const user = window.AppCommon.currentUser;
+                if (user.nivel === 'Gerente') {
+                    const banner = document.getElementById('gerente-banner');
+                    if (banner) banner.classList.remove('hidden');
+                }
+                // Atualiza dropdown com nome e email
+                updateUserDropdownInfo(user);
+                observerUserName.disconnect();
+            }
+        });
+        const _navUserNameEl = document.getElementById('nav-user-name');
+        if (_navUserNameEl) {
+            observerUserName.observe(_navUserNameEl, {
+                childList: true,
+                characterData: true,
+                subtree: true
+            });
+        }
+
+        // ==========================================
+        // ATALHO ESC
+        // ==========================================
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                // Modal de senha tem prioridade
+                const cpModal = document.getElementById('change-password-modal');
+                if (cpModal && !cpModal.classList.contains('hidden')) {
+                    // Só fecha se NÃO for modo forçado
+                    if (_cpMode !== 'force') {
+                        closeChangePasswordModal();
+                    }
+                    return;
+                }
+                const modal = document.getElementById('edit-modal');
+                if (modal && modal.classList.contains('show')) {
+                    closeModal();
+                    return;
+                }
+                const drawer = document.getElementById('notifications-panel');
+                if (drawer && !drawer.classList.contains('hidden')) {
+                    toggleNotificationsPanel();
+                }
+                closeUserDropdown();
+            }
+        });
+
+        // ==========================================
+        // CONTADOR DE CARACTERES NA JUSTIFICATIVA
+        // ==========================================
+        function updateJustCharCount() {
+            const textarea = document.getElementById('modal-justificativa');
+            const counter = document.getElementById('just-char-count');
+            if (textarea && counter) {
+                counter.textContent = textarea.value.length;
+                if (textarea.value.length > 450) {
+                    counter.classList.add('text-amber-600');
+                    counter.classList.remove('text-slate-500');
+                } else {
+                    counter.classList.remove('text-amber-600');
+                    counter.classList.add('text-slate-500');
+                }
+            }
+        }
+
+        // ==========================================
+        // HOOK no updateUI do app.js para sparklines
+        // ==========================================
+        if (typeof window.updateUI === 'function') {
+            const originalUpdateUI = window.updateUI;
+            window.updateUI = function() {
+                originalUpdateUI();
+                renderSparklines();
+            };
+        } else {
+            window.addEventListener('load', () => {
+                if (typeof window.updateUI === 'function') {
+                    const originalUpdateUI = window.updateUI;
+                    window.updateUI = function() {
+                        originalUpdateUI();
+                        renderSparklines();
+                    };
+                }
+            });
+        }
+
+        // ==========================================
+        // SPARKLINES (mesma lógica do original)
+        // ==========================================
+        let sparklineAnnual = null;
+        let sparklineAvg = null;
+
+        function renderSparklines() {
+            if (typeof Chart === 'undefined' || !window.state) return;
+
+            const dataFiltrada = (typeof window.obterDadosFiltrados === 'function') ? window.obterDadosFiltrados() : [];
+            const mesesFiltrados = (typeof window.obterMesesFiltrados === 'function') ? window.obterMesesFiltrados() : window.state.colunasMeses;
+
+            const monthlyTotals = mesesFiltrados.map(mes => {
+                let total = 0;
+                dataFiltrada.forEach(row => { total += parseFloat(row[mes]) || 0; });
+                return total;
+            });
+
+            const corPorVisao = { 'FORECAST': '#2563EB', 'REALIZADO': '#10b981', 'ORCAMENTO': '#8B5CF6' };
+            const cor = corPorVisao[window.state.visaoAtiva] || '#2563EB';
+
+            renderSparkline('sparkline-annual', monthlyTotals, cor);
+            renderSparkline('sparkline-avg', monthlyTotals, '#10b981');
+        }
+
+        function renderSparkline(canvasId, data, color) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas || data.length === 0) return;
+
+            try {
+                if (canvasId === 'sparkline-annual' && sparklineAnnual) sparklineAnnual.destroy();
+                else if (canvasId === 'sparkline-avg' && sparklineAvg) sparklineAvg.destroy();
+
+                const chart = new Chart(canvas, {
+                    type: 'line',
+                    data: {
+                        labels: data.map((_, i) => i),
+                        datasets: [{
+                            data: data,
+                            borderColor: color,
+                            backgroundColor: color + '20',
+                            fill: true,
+                            tension: 0.4,
+                            borderWidth: 2,
+                            pointRadius: 0,
+                            pointHoverRadius: 0
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false }, tooltip: { enabled: false } },
+                        scales: { x: { display: false }, y: { display: false } },
+                        animation: { duration: 600 }
+                    }
+                });
+
+                if (canvasId === 'sparkline-annual') sparklineAnnual = chart;
+                else sparklineAvg = chart;
+            } catch (err) {
+                console.warn(`Falha ao renderizar sparkline ${canvasId}:`, err);
+            }
+        }
+
+        // ==========================================
+        // DRAWER OVERRIDE
+        // ==========================================
+        const originalToggleNotifications = window.toggleNotificationsPanel;
+        window.toggleNotificationsPanel = function() {
+            const panel = document.getElementById('notifications-panel');
+            const drawer = document.getElementById('notifications-drawer');
+            if (!panel || !drawer) return;
+
+            const isHidden = panel.classList.contains('hidden');
+            if (isHidden) {
+                panel.classList.remove('hidden');
+                drawer.classList.add('closed');
+                requestAnimationFrame(() => {
+                    drawer.classList.remove('closed');
+                    drawer.classList.add('open');
+                });
+                if (typeof markNotificationsAsRead === 'function') markNotificationsAsRead();
+            } else {
+                drawer.classList.remove('open');
+                drawer.classList.add('closed');
+                setTimeout(() => { panel.classList.add('hidden'); }, 300);
+            }
+        };
+
+        // ==========================================
+        // FOOTER SYNC
+        // ==========================================
+        function updateFooterSync() {
+            const el = document.getElementById('footer-last-sync');
+            if (!el) return;
+            const status = window.AppCommon?.socketStatus || 'disconnected';
+            const icon = ({ 'connected': '⚡', 'connecting': '◌', 'disconnected': '⚠' })[status] || '⚡';
+            const label = ({ 'connected': 'Tempo real ativo', 'connecting': 'Conectando...', 'disconnected': 'Modo offline' })[status] || 'Tempo real ativo';
+            el.textContent = `${icon} ${label}`;
+        }
+        setInterval(updateFooterSync, 3000);
+        updateFooterSync();
+
+        // ==========================================
+        // EASTER EGG: triplo clique no logo
+        // ==========================================
+        let logoClicks = 0;
+        let logoClickTimer = null;
+        const logoEl = document.querySelector('.brand-logo');
+        if (logoEl) {
+            logoEl.addEventListener('click', () => {
+                logoClicks++;
+                if (logoClickTimer) clearTimeout(logoClickTimer);
+                logoClickTimer = setTimeout(() => { logoClicks = 0; }, 1500);
+                if (logoClicks === 3) {
+                    if (typeof showToast === 'function') showToast('🎉 Built with ❤ — Forecast SST (demo)', 'info', 3000);
+                    logoClicks = 0;
+                }
+            });
+        }
+
+        // ============================================================
+        // 🆕 USER DROPDOWN
+        // ============================================================
+        function toggleUserDropdown(event) {
+            event?.stopPropagation();
+            const menu = document.getElementById('user-dropdown-menu');
+            const chevron = document.getElementById('user-dropdown-chevron');
+            const trigger = document.getElementById('user-dropdown-trigger');
+            if (!menu) return;
+
+            const isHidden = menu.classList.contains('hidden');
+            if (isHidden) {
+                menu.classList.remove('hidden');
+                if (chevron) chevron.style.transform = 'rotate(180deg)';
+                if (trigger) trigger.setAttribute('aria-expanded', 'true');
+            } else {
+                closeUserDropdown();
+            }
+        }
+
+        function closeUserDropdown() {
+            const menu = document.getElementById('user-dropdown-menu');
+            const chevron = document.getElementById('user-dropdown-chevron');
+            const trigger = document.getElementById('user-dropdown-trigger');
+            if (menu) menu.classList.add('hidden');
+            if (chevron) chevron.style.transform = '';
+            if (trigger) trigger.setAttribute('aria-expanded', 'false');
+        }
+
+        // Fecha dropdown ao clicar fora
+        document.addEventListener('click', (e) => {
+            const wrapper = document.getElementById('user-dropdown-wrapper');
+            if (wrapper && !wrapper.contains(e.target)) {
+                closeUserDropdown();
+            }
+        });
+
+        // Preenche nome/email no dropdown
+        function updateUserDropdownInfo(user) {
+            if (!user) return;
+            const nameEl = document.getElementById('dropdown-user-name');
+            const emailEl = document.getElementById('dropdown-user-email');
+            if (nameEl) nameEl.textContent = user.nome || '—';
+            if (emailEl) emailEl.textContent = user.email || '—';
+        }
+
+        // ============================================================
+        // 🆕 MODAL DE TROCA DE SENHA
+        // ============================================================
+        let _cpMode = 'voluntary';  // 'voluntary' | 'force'
+        let _cpSubmitting = false;
+
+        function openChangePasswordModal(opts = {}) {
+            _cpMode = opts.mode === 'force' ? 'force' : 'voluntary';
+            _cpSubmitting = false;
+
+            const modal = document.getElementById('change-password-modal');
+            const forceWarn = document.getElementById('change-password-force-warning');
+            const cancelLabel = document.getElementById('cp-btn-cancel-label');
+            const subtitle = document.getElementById('change-password-subtitle');
+
+            if (_cpMode === 'force') {
+                forceWarn?.classList.remove('hidden');
+                if (cancelLabel) cancelLabel.textContent = 'Sair';
+                if (subtitle) subtitle.textContent = 'Por segurança, você precisa definir uma senha pessoal antes de continuar.';
+            } else {
+                forceWarn?.classList.add('hidden');
+                if (cancelLabel) cancelLabel.textContent = 'Cancelar';
+                if (subtitle) subtitle.textContent = 'Crie uma nova senha segura para sua conta.';
+            }
+
+            // Reset form
+            document.getElementById('change-password-form')?.reset();
+            cpHideError();
+            cpHideSuccess();
+            cpValidateRules();
+            cpValidateConfirm();
+
+            modal?.classList.remove('hidden');
+            modal?.classList.add('flex');
+
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+            setTimeout(() => document.getElementById('cp-current')?.focus(), 100);
+        }
+
+        function closeChangePasswordModal() {
+            const modal = document.getElementById('change-password-modal');
+            modal?.classList.add('hidden');
+            modal?.classList.remove('flex');
+        }
+
+        function handleChangePasswordCancel() {
+            if (_cpMode === 'force') {
+                // Força logout: não pode usar sem trocar
+                if (typeof logout === 'function') {
+                    logout();
+                } else {
+                    window.location.href = '/login';
+                }
+            } else {
+                closeChangePasswordModal();
+            }
+        }
+
+        function cpToggleVisibility(inputId) {
+            const input = document.getElementById(inputId);
+            if (!input) return;
+            const btn = input.parentElement.querySelector('button');
+            const icon = btn?.querySelector('i');
+            if (input.type === 'password') {
+                input.type = 'text';
+                icon?.setAttribute('data-lucide', 'eye-off');
+            } else {
+                input.type = 'password';
+                icon?.setAttribute('data-lucide', 'eye');
+            }
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        function cpShowError(msg) {
+            const box = document.getElementById('change-password-error');
+            const el = document.getElementById('change-password-error-msg');
+            if (el) el.textContent = msg;
+            box?.classList.remove('hidden');
+            cpHideSuccess();
+        }
+        function cpHideError() {
+            document.getElementById('change-password-error')?.classList.add('hidden');
+        }
+        function cpShowSuccess() {
+            document.getElementById('change-password-success')?.classList.remove('hidden');
+            cpHideError();
+        }
+        function cpHideSuccess() {
+            document.getElementById('change-password-success')?.classList.add('hidden');
+        }
+
+        function cpValidateRules() {
+            const current = document.getElementById('cp-current')?.value || '';
+            const newPwd = document.getElementById('cp-new')?.value || '';
+
+            const checks = {
+                length: newPwd.length >= 8,
+                letter: /[a-zA-Z]/.test(newPwd),
+                number: /\d/.test(newPwd),
+                different: newPwd.length > 0 && newPwd !== current
+            };
+
+            document.querySelectorAll('#cp-rules .cp-rule').forEach(el => {
+                const rule = el.dataset.rule;
+                const ok = checks[rule];
+                el.classList.toggle('cp-rule-ok', ok);
+                el.classList.toggle('cp-rule-fail', !ok);
+                const icon = el.querySelector('.cp-rule-icon');
+                if (icon) {
+                    icon.setAttribute('data-lucide', ok ? 'check-circle-2' : 'circle');
+                }
+            });
+
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+            cpUpdateSubmitState(checks);
+            return Object.values(checks).every(Boolean);
+        }
+
+        function cpValidateConfirm() {
+            const newPwd = document.getElementById('cp-new')?.value || '';
+            const confirm = document.getElementById('cp-confirm')?.value || '';
+            const status = document.getElementById('cp-confirm-status');
+
+            if (!confirm) {
+                status?.classList.add('hidden');
+                cpUpdateSubmitState();
+                return false;
+            }
+
+            if (newPwd === confirm) {
+                if (status) {
+                    status.textContent = '✓ Confirmação confere';
+                    status.classList.remove('hidden', 'text-red-600', 'dark:text-red-400');
+                    status.classList.add('text-emerald-600', 'dark:text-emerald-400');
+                }
+                cpUpdateSubmitState();
+                return true;
+            } else {
+                if (status) {
+                    status.textContent = '✗ Senhas não conferem';
+                    status.classList.remove('hidden', 'text-emerald-600', 'dark:text-emerald-400');
+                    status.classList.add('text-red-600', 'dark:text-red-400');
+                }
+                cpUpdateSubmitState();
+                return false;
+            }
+        }
+
+        function cpUpdateSubmitState(checks = null) {
+            const btn = document.getElementById('cp-btn-submit');
+            if (!btn) return;
+
+            if (_cpSubmitting) {
+                btn.disabled = true;
+                return;
+            }
+
+            const current = document.getElementById('cp-current')?.value || '';
+            const newPwd = document.getElementById('cp-new')?.value || '';
+            const confirm = document.getElementById('cp-confirm')?.value || '';
+
+            const c = checks || {
+                length: newPwd.length >= 8,
+                letter: /[a-zA-Z]/.test(newPwd),
+                number: /\d/.test(newPwd),
+                different: newPwd.length > 0 && newPwd !== current
+            };
+
+            const allRulesOk = Object.values(c).every(Boolean);
+            const confirmOk = confirm.length > 0 && confirm === newPwd;
+            const currentOk = current.length > 0;
+
+            btn.disabled = !(allRulesOk && confirmOk && currentOk);
+        }
+
+        // Listeners de validação em tempo real
+        ['cp-current', 'cp-new', 'cp-confirm'].forEach(id => {
+            document.getElementById(id)?.addEventListener('input', () => {
+                cpHideError();
+                cpValidateRules();
+                cpValidateConfirm();
+            });
+        });
+
+        // Submit do form
+        document.getElementById('change-password-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (_cpSubmitting) return;
+
+            const current = document.getElementById('cp-current').value;
+            const newPwd = document.getElementById('cp-new').value;
+            const confirm = document.getElementById('cp-confirm').value;
+
+            // Validações finais
+            if (!cpValidateRules() || !cpValidateConfirm()) {
+                cpShowError('Verifique os requisitos acima antes de continuar.');
+                return;
+            }
+
+            // UI loading
+            _cpSubmitting = true;
+            const btn = document.getElementById('cp-btn-submit');
+            const lbl = document.getElementById('cp-btn-submit-label');
+            const ld = document.getElementById('cp-btn-submit-loading');
+            btn.disabled = true;
+            lbl?.classList.add('hidden');
+            ld?.classList.remove('hidden');
+            ld?.classList.add('flex');
+
+            try {
+                const response = await fetch('/api/auth/change-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({
+                        senha_atual: current,
+                        senha_nova: newPwd,
+                        senha_confirmacao: confirm
+                    })
+                });
+
+                const data = await response.json().catch(() => ({}));
+
+                if (response.ok && data.success) {
+                    // SUCESSO
+                    cpShowSuccess();
+                    if (typeof showToast === 'function') {
+                        showToast('Senha alterada com sucesso!', 'success', 3000);
+                    }
+
+                    // Remove ?force_change=1 da URL pra não reabrir
+                    if (_cpMode === 'force') {
+                        const url = new URL(window.location.href);
+                        url.searchParams.delete('force_change');
+                        window.history.replaceState({}, '', url.toString());
+                    }
+
+                    setTimeout(() => {
+                        closeChangePasswordModal();
+                        _cpSubmitting = false;
+                    }, 1500);
+
+                } else {
+                    // ERRO
+                    const msg = data.message || 'Não foi possível alterar a senha. Tente novamente.';
+                    cpShowError(msg);
+                    _cpSubmitting = false;
+                }
+            } catch (err) {
+                console.error('Erro ao trocar senha:', err);
+                cpShowError('Falha de conexão. Tente novamente.');
+                _cpSubmitting = false;
+            } finally {
+                lbl?.classList.remove('hidden');
+                ld?.classList.add('hidden');
+                ld?.classList.remove('flex');
+                cpUpdateSubmitState();
+            }
+        });
+
+        // ============================================================
+        // AUTO-ABRE MODAL FORÇADO SE URL TIVER ?force_change=1
+        // ============================================================
+        (function checkForceChangeOnLoad() {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('force_change') === '1') {
+                // Aguarda o dashboard montar pra abrir por cima
+                setTimeout(() => openChangePasswordModal({ mode: 'force' }), 600);
+            }
+        })();
+    </script>
+    <!-- ============================================ -->
+    <!-- MODAL: JANELA DE EDIÇÃO (READ-ONLY)          -->
+    <!-- ============================================ -->
+    <div id="modal-janela-info" class="hidden fixed inset-0 z-[9990] items-center justify-center p-4">
+        <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" onclick="closeJanelaInfoModal()"></div>
+        <div class="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+
+            <!-- Header colorido conforme status -->
+            <div id="janela-info-header" class="px-6 py-5 text-white bg-gradient-to-br from-emerald-600 via-teal-600 to-cyan-700 transition-colors duration-500">
+                <div class="flex items-start justify-between gap-4">
+                    <div class="flex-1 min-w-0">
+                        <p class="text-[10px] font-bold uppercase tracking-widest text-white/80 mb-1 flex items-center gap-1.5">
+                            <i data-lucide="calendar-clock" class="w-3 h-3"></i>
+                            Janela de Edição do Forecast
+                        </p>
+                        <h2 class="text-xl font-black leading-tight flex items-center gap-2">
+                            <span id="janela-info-icon" class="text-2xl">🔓</span>
+                            <span id="janela-info-titulo">Aberta</span>
+                        </h2>
+                        <p id="janela-info-subtitulo" class="text-xs text-white/90 mt-1.5">
+                            Carregando...
+                        </p>
+                    </div>
+                    <button onclick="closeJanelaInfoModal()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors flex-shrink-0">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Aviso sobre o funcionamento -->
+            <div class="px-6 py-3 bg-blue-50 dark:bg-blue-900/20 border-b border-blue-100 dark:border-blue-900/30 text-[11px] text-blue-800 dark:text-blue-300 flex items-start gap-2">
+                <i data-lucide="info" class="w-3.5 h-3.5 mt-0.5 flex-shrink-0"></i>
+                <span>
+                    Quando a janela está <strong>aberta</strong>, você pode editar valores do forecast.
+                    Quando está <strong>fechada</strong>, o sistema fica em modo somente leitura.
+                </span>
+            </div>
+
+            <!-- Corpo -->
+            <div class="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+
+                <!-- KPIs -->
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="px-3 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                        <p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Status atual</p>
+                        <p id="janela-info-kpi-status" class="text-base font-black text-slate-700 dark:text-slate-200 mt-0.5">--</p>
+                    </div>
+                    <div class="px-3 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200/40">
+                        <p class="text-[9px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Próxima mudança</p>
+                        <p id="janela-info-kpi-proxima" class="text-base font-black text-emerald-700 dark:text-emerald-300 mt-0.5">--</p>
+                    </div>
+                </div>
+
+                <!-- Período programado -->
+                <div id="janela-info-periodo-wrapper" class="hidden rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200/40 p-4">
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400 mb-2 flex items-center gap-1.5">
+                        <i data-lucide="calendar-range" class="w-3 h-3"></i>
+                        Período programado
+                    </p>
+                    <div class="grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                            <p class="text-[9px] font-bold uppercase text-slate-500">Início</p>
+                            <p id="janela-info-inicio" class="font-black text-slate-700 dark:text-slate-200 mono">--</p>
+                        </div>
+                        <div>
+                            <p class="text-[9px] font-bold uppercase text-slate-500">Fim</p>
+                            <p id="janela-info-fim" class="font-black text-slate-700 dark:text-slate-200 mono">--</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Mensagem do administrador -->
+                <div id="janela-info-mensagem-wrapper" class="hidden rounded-xl bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200/40 p-4">
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-indigo-700 dark:text-indigo-400 mb-2 flex items-center gap-1.5">
+                        <i data-lucide="message-square-quote" class="w-3 h-3"></i>
+                        Mensagem do administrador
+                    </p>
+                    <p id="janela-info-mensagem" class="text-sm text-slate-700 dark:text-slate-300 italic leading-relaxed">--</p>
+                </div>
+
+                <!-- Info readonly -->
+                <div class="rounded-xl bg-slate-100 dark:bg-slate-800/40 border border-slate-200/40 dark:border-slate-700/40 p-3 text-[11px] text-slate-500 dark:text-slate-400 flex items-start gap-2">
+                    <i data-lucide="shield" class="w-3.5 h-3.5 mt-0.5 flex-shrink-0"></i>
+                    <span>
+                        Somente <strong>desenvolvedores e validadores</strong> podem alterar a configuração da janela.
+                        Se precisar de acesso, entre em contato com o time responsável.
+                    </span>
+                </div>
+            </div>
+
+            <!-- Rodapé -->
+            <div class="px-6 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex items-center justify-between gap-2">
+                <p id="janela-info-rodape" class="text-[10px] text-slate-400 italic truncate flex-1">--</p>
+                <button onclick="closeJanelaInfoModal()"
+                        class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold uppercase transition-colors">
+                    Fechar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================ -->
+    <!-- SCRIPT: JANELA DE EDIÇÃO (READ-ONLY)         -->
+    <!-- ============================================ -->
+    <script>
+        function openJanelaInfoModal() {
+            const m = document.getElementById("modal-janela-info");
+            if (!m) return;
+            m.classList.remove("hidden");
+            m.classList.add("flex");
+            carregarJanelaInfo();
+            if (window.lucide) window.lucide.createIcons();
+        }
+
+        function closeJanelaInfoModal() {
+            const m = document.getElementById("modal-janela-info");
+            if (!m) return;
+            m.classList.add("hidden");
+            m.classList.remove("flex");
+        }
+
+        async function carregarJanelaInfo() {
+            try {
+                const r = await fetch("/api/janela-edicao", { credentials: "include" });
+                if (!r.ok) return;
+                const j = await r.json();
+                renderJanelaInfo(j);
+                atualizarBadgeJanelaHeader(j);
+            } catch (e) {
+                console.error("[janela-info] erro:", e);
+            }
+        }
+
+        function atualizarBadgeJanelaHeader(j) {
+            const label = document.getElementById("janela-header-status");
+            const dot = document.getElementById("janela-header-dot");
+            const dotMobile = document.getElementById("janela-header-dot-mobile");
+            if (!label) return;
+
+            const map = {
+                ABERTA:   { txt: "ABERTA",   cls: "aberta" },
+                FECHADA:  { txt: "FECHADA",  cls: "fechada" },
+                AGENDADA: { txt: "AGENDADA", cls: "agendada" },
+            };
+            const s = map[j.status] || map.ABERTA;
+            label.textContent = s.txt;
+
+            [dot, dotMobile].forEach(d => {
+                if (!d) return;
+                d.classList.remove("aberta", "fechada", "agendada");
+                d.classList.add(s.cls);
+            });
+        }
+
+        function renderJanelaInfo(j) {
+            const header = document.getElementById("janela-info-header");
+            const icon = document.getElementById("janela-info-icon");
+            const titulo = document.getElementById("janela-info-titulo");
+            const subtitulo = document.getElementById("janela-info-subtitulo");
+            const kpiStatus = document.getElementById("janela-info-kpi-status");
+            const kpiProxima = document.getElementById("janela-info-kpi-proxima");
+            const rodape = document.getElementById("janela-info-rodape");
+
+            const periodoWrapper = document.getElementById("janela-info-periodo-wrapper");
+            const inicio = document.getElementById("janela-info-inicio");
+            const fim = document.getElementById("janela-info-fim");
+
+            const msgWrapper = document.getElementById("janela-info-mensagem-wrapper");
+            const msg = document.getElementById("janela-info-mensagem");
+
+            if (!header) return;
+
+            const cfg = {
+                ABERTA: {
+                    header: "px-6 py-5 text-white transition-colors duration-500 bg-gradient-to-br from-emerald-600 via-teal-600 to-cyan-700",
+                    icon: "🔓", label: "Aberta",
+                },
+                FECHADA: {
+                    header: "px-6 py-5 text-white transition-colors duration-500 bg-gradient-to-br from-red-600 via-rose-600 to-pink-700",
+                    icon: "🔒", label: "Fechada",
+                },
+                AGENDADA: {
+                    header: "px-6 py-5 text-white transition-colors duration-500 bg-gradient-to-br from-amber-600 via-orange-600 to-red-600",
+                    icon: "⏳", label: "Agendada",
+                },
+            };
+            const c = cfg[j.status] || cfg.ABERTA;
+
+            header.className = c.header;
+            if (icon) icon.textContent = c.icon;
+            if (titulo) titulo.textContent = c.label;
+            if (subtitulo) subtitulo.textContent = j.motivo || "—";
+            if (kpiStatus) kpiStatus.textContent = c.label;
+
+            // Próxima mudança
+            if (kpiProxima) {
+                if (j.status === "AGENDADA" && j.inicio) {
+                    kpiProxima.textContent = "Abre " + new Date(j.inicio).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+                } else if (j.status === "ABERTA" && j.fim) {
+                    kpiProxima.textContent = "Fecha " + new Date(j.fim).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+                } else if (j.status === "FECHADA") {
+                    kpiProxima.textContent = "Aguardando reabertura";
+                } else {
+                    kpiProxima.textContent = "Sem prazo definido";
+                }
+            }
+
+            // Período programado
+            if (periodoWrapper) {
+                if (j.inicio || j.fim) {
+                    periodoWrapper.classList.remove("hidden");
+                    if (inicio) inicio.textContent = j.inicio ? new Date(j.inicio).toLocaleString("pt-BR") : "—";
+                    if (fim) fim.textContent = j.fim ? new Date(j.fim).toLocaleString("pt-BR") : "—";
+                } else {
+                    periodoWrapper.classList.add("hidden");
+                }
+            }
+
+            // Mensagem
+            if (msgWrapper) {
+                if (j.mensagem && j.mensagem.trim().length > 0) {
+                    msgWrapper.classList.remove("hidden");
+                    if (msg) msg.textContent = j.mensagem;
+                } else {
+                    msgWrapper.classList.add("hidden");
+                }
+            }
+
+            if (rodape) {
+                const quando = j.atualizado_em ? new Date(j.atualizado_em).toLocaleString("pt-BR") : "—";
+                rodape.textContent = `Última alteração: ${quando} por ${j.atualizado_por || "—"}`;
+            }
+
+            if (window.lucide) window.lucide.createIcons();
+        }
+
+        // Auto-carregamento
+        document.addEventListener("DOMContentLoaded", () => {
+            carregarJanelaInfo();
+            setInterval(carregarJanelaInfo, 30000);  // atualiza a cada 30s
+        });
+
+        // ESC fecha modal
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") {
+                const m = document.getElementById("modal-janela-info");
+                if (m && !m.classList.contains("hidden")) closeJanelaInfoModal();
+            }
+        });
+    </script>
+
+    <script>
+    // 🆕 Atualiza footer de última atualização quando visão muda
+    // Sobrescreve o setVisao original para rebater o footer
+    const _originalSetVisao = window.setVisao;
+    window.setVisao = function(visao) {
+        if (typeof _originalSetVisao === 'function') _originalSetVisao(visao);
+        // Rebate o footer com a visão correta
+        if (window._ultimaAtualizacaoData) {
+            renderUltimaAtualizacaoOrcamento(window._ultimaAtualizacaoData);
+        }
+    };
+</script>
+    <script src="{{ url_for('static', filename='js/real_x_plan_fy.js') }}"></script>
+</body>
+</html>

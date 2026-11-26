@@ -1,0 +1,29 @@
+# Segredos
+.env
+.env.*
+!.env.example
+credentials.json
+*service_account*.json
+*.service-account.json
+client_secret*.json
+token.json
+*.pem
+*.p12
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Execução
+logs/
+*.log
+backups/
+
+# Editor / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

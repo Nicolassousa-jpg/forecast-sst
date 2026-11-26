@@ -1,0 +1,1353 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Forecast SST — Console DevOps">
+    <title>Forecast SST · Console DevOps</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        'brand-blue': '#1E2A5A',
+                        'brand-yellow': '#5EEAD4',
+                        'brand-light-blue': '#2563EB',
+                        'terminal-green': '#10b981',
+                        'terminal-bg': '#0a0e1a'
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'Fira Code', 'Consolas', 'monospace']
+                    },
+                    animation: {
+                        'fade-in': 'fadeIn 0.4s ease-out',
+                        'slide-up': 'slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1)',
+                        'blink': 'blink 1s steps(2) infinite'
+                    },
+                    keyframes: {
+                        fadeIn: { '0%': { opacity: 0 }, '100%': { opacity: 1 } },
+                        slideUp: { '0%': { opacity: 0, transform: 'translateY(20px)' }, '100%': { opacity: 1, transform: 'translateY(0)' } },
+                        blink: { '0%, 100%': { opacity: 1 }, '50%': { opacity: 0 } }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', system-ui, sans-serif;
+            background:
+                radial-gradient(circle at 0% 0%, rgba(16, 185, 129, 0.05) 0%, transparent 40%),
+                radial-gradient(circle at 100% 100%, rgba(45, 50, 119, 0.05) 0%, transparent 40%),
+                #f8fafc;
+        }
+        .dark body, body.dark {
+            background:
+                radial-gradient(circle at 0% 0%, rgba(16, 185, 129, 0.06) 0%, transparent 40%),
+                radial-gradient(circle at 100% 100%, rgba(99, 102, 241, 0.04) 0%, transparent 40%),
+                #0f172a;
+        }
+        html.dark { color-scheme: dark; }
+
+        .glass-card {
+            backdrop-filter: blur(12px);
+            background: rgba(255, 255, 255, 0.7);
+            border: 1px solid rgba(226, 232, 240, 0.6);
+        }
+        .dark .glass-card {
+            background: rgba(15, 23, 42, 0.65);
+            border: 1px solid rgba(51, 65, 85, 0.5);
+        }
+
+        .tab-btn { position: relative; transition: all 0.2s; border-bottom: 3px solid transparent; }
+        .brand-logo { transition: transform 0.3s; }
+        .admin-badge { background: linear-gradient(135deg, #10b981 0%, #1E2A5A 100%); }
+
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.4); border-radius: 8px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.6); }
+
+        .modal-base.hide, .modal-base.hidden { display: none; }
+        .modal-base.show { display: flex; animation: fadeIn 0.2s ease-out; }
+        .modal-base.show > .modal-card { animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
+
+        .mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+
+        /* JANELA DE EDIÇÃO */
+        #modal-janela-edicao.hidden { display: none; }
+        #modal-janela-edicao:not(.hidden) { display: flex; animation: fadeIn 0.2s ease-out; }
+        #modal-janela-edicao:not(.hidden) > .modal-card { animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
+
+        .janela-status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+        .janela-status-dot.aberta   { background: #10b981; box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5); animation: pulseSlow 2s ease-in-out infinite; }
+        .janela-status-dot.fechada  { background: #ef4444; }
+        .janela-status-dot.agendada { background: #f59e0b; animation: pulseSlow 2s ease-in-out infinite; }
+
+        @keyframes pulseSlow {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5); }
+            50%      { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+        }
+    </style>
+
+    <script>
+        (function() {
+            const saved = localStorage.getItem('theme');
+            if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('dark');
+            }
+        })();
+    </script>
+</head>
+<body class="text-slate-800 dark:text-slate-200 min-h-screen pb-12">
+
+    <!-- HEADER -->
+    <header class="sticky top-0 z-40 backdrop-blur-xl bg-white/80 dark:bg-slate-950/80 border-b border-slate-200/60 dark:border-slate-800/60">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16 gap-4">
+
+                <div class="flex items-center gap-3 flex-shrink-0">
+                    <div class="brand-logo inline-flex items-center justify-center w-10 h-10 rounded-xl bg-brand-yellow transform rotate-3 shadow-md">
+                        <span class="text-brand-blue text-xl font-black tracking-tight transform -rotate-3">A</span>
+                    </div>
+                    <div class="hidden sm:flex flex-col">
+                        <h1 class="text-sm font-black text-brand-blue dark:text-white leading-tight">Forecast SST</h1>
+                        <div class="flex items-center gap-1.5">
+                            <p class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider flex items-center gap-1">
+                                <i data-lucide="terminal" class="w-2.5 h-2.5"></i>
+                                Console DevOps
+                            </p>
+                            <span class="admin-badge text-[8px] font-black text-white px-1.5 py-0.5 rounded uppercase tracking-widest">Admin</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2 flex-shrink-0">
+
+                    <!-- BOTÃO JANELA DE EDIÇÃO -->
+                    <button id="btn-open-janela" onclick="openJanelaModal()"
+                            class="hidden md:flex items-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-900/20 dark:to-orange-900/20 hover:from-amber-100 hover:to-orange-100 dark:hover:from-amber-900/40 dark:hover:to-orange-900/40 border border-amber-200/60 dark:border-amber-800/40 transition-all group"
+                            title="Controlar janela de edição do forecast">
+                        <span id="janela-header-dot" class="janela-status-dot aberta"></span>
+                        <i data-lucide="calendar-clock" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400"></i>
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                            <span id="janela-header-label">Janela:</span>
+                            <span id="janela-header-status" class="ml-0.5 font-black">--</span>
+                        </span>
+                    </button>
+
+                    <button onclick="openJanelaModal()"
+                            class="md:hidden p-2.5 rounded-xl bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 border border-amber-200/60 dark:border-amber-800/40 transition-colors relative">
+                        <i data-lucide="calendar-clock" class="w-4 h-4 text-amber-600 dark:text-amber-400"></i>
+                        <span id="janela-header-dot-mobile" class="janela-status-dot aberta absolute top-1 right-1"></span>
+                    </button>
+
+                    <div class="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60">
+                        <div class="w-7 h-7 rounded-lg admin-badge flex items-center justify-center text-white text-xs font-black">
+                            <i data-lucide="terminal" class="w-3.5 h-3.5"></i>
+                        </div>
+                        <div class="leading-tight">
+                            <div id="nav-user-name" class="text-[11px] font-bold text-slate-700 dark:text-slate-200 max-w-[140px] truncate"></div>
+                            <div id="nav-user-role" class="text-[9px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400"></div>
+                        </div>
+                    </div>
+
+                    <button onclick="toggleDarkMode()" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 transition-colors">
+                        <i data-lucide="sun" class="w-4 h-4 hidden dark:inline text-yellow-400"></i>
+                        <i data-lucide="moon" class="w-4 h-4 inline dark:hidden text-slate-600"></i>
+                    </button>
+
+                    <button onclick="logout()" class="p-2.5 rounded-xl bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40 border border-red-200/60 dark:border-red-900/40 text-red-600 dark:text-red-400 transition-colors">
+                        <i data-lucide="log-out" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+        <!-- TABS -->
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-slate-100 dark:border-slate-800">
+            <div class="flex items-center gap-1 -mb-px overflow-x-auto">
+                <button id="tab-btn-dashboard" onclick="switchDevTab('dashboard')"
+                        class="tab-btn px-5 py-3 text-xs font-bold uppercase tracking-wider border-indigo-600 text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                    <i data-lucide="layout-dashboard" class="w-3.5 h-3.5 inline mr-1"></i>
+                    Dashboard
+                </button>
+                <button id="tab-btn-pending" onclick="switchDevTab('pending')"
+                        class="tab-btn px-5 py-3 text-xs font-bold uppercase tracking-wider border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 whitespace-nowrap">
+                    <i data-lucide="inbox" class="w-3.5 h-3.5 inline mr-1"></i>
+                    Pendentes
+                    <span id="pending-count-badge" class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400 text-[9px] font-black hidden">0</span>
+                </button>
+                <button id="tab-btn-users" onclick="switchDevTab('users')"
+                        class="tab-btn px-5 py-3 text-xs font-bold uppercase tracking-wider border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 whitespace-nowrap">
+                    <i data-lucide="users" class="w-3.5 h-3.5 inline mr-1"></i>
+                    Usuários
+                </button>
+                <button id="tab-btn-scopes" onclick="switchDevTab('scopes')"
+                        class="tab-btn px-5 py-3 text-xs font-bold uppercase tracking-wider border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 whitespace-nowrap">
+                    <i data-lucide="folder-tree" class="w-3.5 h-3.5 inline mr-1"></i>
+                    Vínculos
+                </button>
+                <button id="tab-btn-backups" onclick="switchDevTab('backups')"
+                        class="tab-btn px-5 py-3 text-xs font-bold uppercase tracking-wider border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 whitespace-nowrap">
+                    <i data-lucide="database-backup" class="w-3.5 h-3.5 inline mr-1"></i>
+                    Backups
+                </button>
+                <button id="tab-btn-announce" onclick="switchDevTab('announce')"
+                        class="tab-btn px-5 py-3 text-xs font-bold uppercase tracking-wider border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 whitespace-nowrap">
+                    <i data-lucide="megaphone" class="w-3.5 h-3.5 inline mr-1"></i>
+                    Anúncio
+                </button>
+                <button id="tab-btn-history" onclick="switchDevTab('history')"
+                        class="tab-btn px-5 py-3 text-xs font-bold uppercase tracking-wider border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 whitespace-nowrap">
+                    <i data-lucide="history" class="w-3.5 h-3.5 inline mr-1"></i>
+                    Histórico
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- CONTEÚDO PRINCIPAL -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- ============================================ -->
+        <!-- PAINEL: DASHBOARD                            -->
+        <!-- ============================================ -->
+        <section id="tab-panel-dashboard" class="animate-fade-in space-y-6">
+
+            <!-- Hero de status -->
+            <div class="glass-card rounded-3xl p-6 shadow-md">
+                <div class="flex items-start gap-4">
+                    <span id="hero-health-dot" class="w-3 h-3 rounded-full bg-emerald-500 mt-2 flex-shrink-0"></span>
+                    <div class="flex-1">
+                        <p class="text-[10px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400 mb-1">Sistema · Status Geral</p>
+                        <h2 id="hero-health-title" class="text-2xl font-black text-slate-800 dark:text-slate-100 leading-tight">
+                            Verificando saúde…
+                        </h2>
+                        <p id="hero-health-subtitle" class="text-xs text-slate-500 mt-1">
+                            —
+                        </p>
+                    </div>
+                    <button onclick="refreshDashboard()"
+                            class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold uppercase transition-colors">
+                        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                        Atualizar
+                    </button>
+                </div>
+            </div>
+
+            <!-- Cards de status -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+                <!-- Card: Status Planilha -->
+                <div class="glass-card rounded-2xl p-5 shadow-sm">
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="flex items-center gap-2">
+                            <div class="p-2 rounded-xl bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400">
+                                <i data-lucide="database" class="w-4 h-4"></i>
+                            </div>
+                            <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">Status da Planilha</h3>
+                        </div>
+                        <span id="db-status-status" class="font-bold text-emerald-600 dark:text-emerald-400 text-xs">—</span>
+                    </div>
+                    <div class="space-y-2 text-xs">
+                        <div class="flex justify-between">
+                            <span class="text-slate-500">Arquivo</span>
+                            <span id="db-status-file" class="font-bold mono truncate max-w-[200px]">—</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-slate-500">Tamanho</span>
+                            <span id="db-status-size" class="font-bold mono">—</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-slate-500">Última modificação</span>
+                            <span id="db-status-mod" class="font-bold mono">—</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-slate-500">Bloqueado</span>
+                            <span id="db-status-lock" class="font-bold mono">—</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Card: Integridade -->
+                <div class="glass-card rounded-2xl p-5 shadow-sm">
+                    <div class="flex items-center gap-2 mb-4">
+                        <div class="p-2 rounded-xl bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400">
+                            <i data-lucide="shield-check" class="w-4 h-4"></i>
+                        </div>
+                        <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">Integridade</h3>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 text-xs">
+                        <div class="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-2">
+                            <p class="text-[9px] font-bold uppercase text-slate-500">Usuários</p>
+                            <p id="db-health-users" class="text-lg font-black mono text-slate-700 dark:text-slate-200">—</p>
+                        </div>
+                        <div class="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-2">
+                            <p class="text-[9px] font-bold uppercase text-slate-500">CADs ativos</p>
+                            <p id="db-health-cads" class="text-lg font-black mono text-slate-700 dark:text-slate-200">—</p>
+                        </div>
+                        <div class="rounded-lg bg-amber-50 dark:bg-amber-900/20 p-2">
+                            <p class="text-[9px] font-bold uppercase text-amber-600 dark:text-amber-400">Órfãos</p>
+                            <p id="db-health-orfaos" class="text-lg font-black mono text-amber-700 dark:text-amber-300">—</p>
+                        </div>
+                        <div class="rounded-lg bg-orange-50 dark:bg-orange-900/20 p-2">
+                            <p class="text-[9px] font-bold uppercase text-orange-600 dark:text-orange-400">Sem lançam.</p>
+                            <p id="db-health-sem-lanc" class="text-lg font-black mono text-orange-700 dark:text-orange-300">—</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Ações rápidas -->
+            <div class="glass-card rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center gap-2 mb-4">
+                    <div class="p-2 rounded-xl bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400">
+                        <i data-lucide="zap" class="w-4 h-4"></i>
+                    </div>
+                    <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">Ações Rápidas</h3>
+                </div>
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+                    <button onclick="downloadForecastDB()"
+                            class="inline-flex flex-col items-center gap-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 transition-colors">
+                        <i data-lucide="download-cloud" class="w-5 h-5 text-blue-600 dark:text-blue-400"></i>
+                        <span class="text-[10px] font-bold uppercase text-slate-700 dark:text-slate-200">DB Forecast</span>
+                    </button>
+                    <button onclick="downloadUsersDB()"
+                            class="inline-flex flex-col items-center gap-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 transition-colors">
+                        <i data-lucide="users-round" class="w-5 h-5 text-emerald-600 dark:text-emerald-400"></i>
+                        <span class="text-[10px] font-bold uppercase text-slate-700 dark:text-slate-200">DB Users</span>
+                    </button>
+                    <button onclick="createBackup()"
+                            class="inline-flex flex-col items-center gap-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 transition-colors">
+                        <i data-lucide="camera" class="w-5 h-5 text-purple-600 dark:text-purple-400"></i>
+                        <span class="text-[10px] font-bold uppercase text-slate-700 dark:text-slate-200">Snapshot</span>
+                    </button>
+                    <button onclick="sanitizeDatabase()"
+                            class="inline-flex flex-col items-center gap-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 transition-colors">
+                        <i data-lucide="sparkles" class="w-5 h-5 text-amber-600 dark:text-amber-400"></i>
+                        <span class="text-[10px] font-bold uppercase text-slate-700 dark:text-slate-200">Sanitizar</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Anomalias -->
+            <div class="glass-card rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center justify-between mb-3">
+                    <div class="flex items-center gap-2">
+                        <div class="p-2 rounded-xl bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400">
+                            <i data-lucide="alert-octagon" class="w-4 h-4"></i>
+                        </div>
+                        <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">Anomalias na Base</h3>
+                    </div>
+                    <button onclick="fetchAnomalies()"
+                            class="text-[10px] font-bold uppercase text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors inline-flex items-center gap-1">
+                        <i data-lucide="search" class="w-3 h-3"></i>
+                        Detectar
+                    </button>
+                </div>
+                <div id="anomalies-list" class="rounded-xl border border-slate-200/60 dark:border-slate-700/60 max-h-72 overflow-y-auto">
+                    <div class="text-center py-6 text-slate-500 text-sm">
+                        Clique em <strong>Detectar</strong> para escanear a base…
+                    </div>
+                </div>
+            </div>
+        </section>
+        <!-- ============================================ -->
+        <!-- PAINEL: PENDENTES                            -->
+        <!-- ============================================ -->
+        <section id="tab-panel-pending" class="hidden animate-fade-in">
+            <div class="glass-card rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+                    <div class="flex items-center gap-2">
+                        <div class="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400">
+                            <i data-lucide="inbox" class="w-4 h-4"></i>
+                        </div>
+                        <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">Fila de Aprovações</h3>
+                        <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400">
+                            <span id="pending-count-header">0</span> pendente(s)
+                        </span>
+                    </div>
+                    <button onclick="fetchPendingApprovals()"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold uppercase transition-colors">
+                        <i data-lucide="refresh-cw" class="w-3 h-3"></i>
+                        Recarregar
+                    </button>
+                </div>
+
+                <div id="pending-empty-state" class="hidden text-center py-12">
+                    <i data-lucide="inbox" class="w-12 h-12 mx-auto text-slate-300 dark:text-slate-700 mb-3"></i>
+                    <p class="text-slate-500 text-sm font-semibold">Nenhuma solicitação pendente</p>
+                    <p class="text-[11px] text-slate-400 mt-1">Novas solicitações aparecerão aqui automaticamente.</p>
+                </div>
+
+                <div class="overflow-x-auto rounded-xl border border-slate-200/60 dark:border-slate-700/60">
+                    <table class="w-full text-xs">
+                        <thead class="bg-slate-50 dark:bg-slate-800/60">
+                            <tr>
+                                <th class="text-left px-6 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Operador</th>
+                                <th class="text-left px-6 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">CAD / Categoria</th>
+                                <th class="text-left px-6 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Justificativa</th>
+                                <th class="text-right px-6 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Impacto</th>
+                                <th class="text-center px-6 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Ação</th>
+                            </tr>
+                        </thead>
+                        <tbody id="pending-table-body">
+                            <tr><td colspan="5" class="text-center py-8 text-slate-500">Carregando…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================ -->
+        <!-- PAINEL: USUÁRIOS                             -->
+        <!-- ============================================ -->
+        <section id="tab-panel-users" class="hidden animate-fade-in">
+            <div class="glass-card rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+                    <div class="flex items-center gap-2">
+                        <div class="p-2 rounded-xl bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400">
+                            <i data-lucide="users" class="w-4 h-4"></i>
+                        </div>
+                        <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">Gestão de Usuários</h3>
+                    </div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <input type="text" id="users-search" placeholder="🔎 Buscar por nome, e-mail, cluster…"
+                               oninput="handleUsersSearch()"
+                               class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 w-64" />
+                        <button onclick="openUserModal()"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-[10px] font-black uppercase shadow-sm transition-all">
+                            <i data-lucide="user-plus" class="w-3 h-3"></i>
+                            Novo
+                        </button>
+                        <button onclick="openUserImportDialog()"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 border border-emerald-200/60 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-black uppercase transition-colors">
+                            <i data-lucide="upload" class="w-3 h-3"></i>
+                            Importar
+                        </button>
+                        <input type="file" id="user-import-file" accept=".xlsx,.xls" class="hidden" onchange="handleUserImportFile(event)">
+                    </div>
+                </div>
+
+                <div id="users-empty-state" class="hidden text-center py-12">
+                    <i data-lucide="users" class="w-12 h-12 mx-auto text-slate-300 dark:text-slate-700 mb-3"></i>
+                    <p class="text-slate-500 text-sm font-semibold">Nenhum usuário cadastrado</p>
+                </div>
+
+                <div class="overflow-x-auto rounded-xl border border-slate-200/60 dark:border-slate-700/60">
+                    <table class="w-full text-xs">
+                        <thead class="bg-slate-50 dark:bg-slate-800/60">
+                            <tr>
+                                <th class="text-left px-4 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Nome / E-mail</th>
+                                <th class="text-left px-4 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Perfil</th>
+                                <th class="text-left px-4 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Cluster</th>
+                                <th class="text-left px-4 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">CADs</th>
+                                <th class="text-right px-4 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="users-table-body" class="divide-y divide-slate-100 dark:divide-slate-800">
+                            <tr><td colspan="5" class="text-center py-8 text-slate-500">Clique na aba para carregar…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+        <!-- ============================================ -->
+        <!-- PAINEL: VÍNCULOS (ESCOPOS)                   -->
+        <!-- ============================================ -->
+        <section id="tab-panel-scopes" class="hidden animate-fade-in">
+            <div class="glass-card rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+                    <div class="flex items-center gap-2">
+                        <div class="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400">
+                            <i data-lucide="folder-tree" class="w-4 h-4"></i>
+                        </div>
+                        <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">Vínculos CAD ↔ Supervisor ↔ Categoria</h3>
+                    </div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <input type="text" id="scopes-search" placeholder="🔎 Buscar…"
+                               oninput="handleScopesSearch()"
+                               class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500 w-64" />
+                        <button onclick="openScopeModal()"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white text-[10px] font-black uppercase shadow-sm transition-all">
+                            <i data-lucide="plus" class="w-3 h-3"></i>
+                            Novo Vínculo
+                        </button>
+                    </div>
+                </div>
+
+                <div id="scopes-empty-state" class="hidden text-center py-12">
+                    <i data-lucide="folder-tree" class="w-12 h-12 mx-auto text-slate-300 dark:text-slate-700 mb-3"></i>
+                    <p class="text-slate-500 text-sm font-semibold">Nenhum vínculo cadastrado</p>
+                </div>
+
+                <div class="overflow-x-auto rounded-xl border border-slate-200/60 dark:border-slate-700/60">
+                    <table class="w-full text-xs">
+                        <thead class="bg-slate-50 dark:bg-slate-800/60">
+                            <tr>
+                                <th class="text-left px-4 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">CAD / Cluster</th>
+                                <th class="text-left px-4 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Supervisor</th>
+                                <th class="text-left px-4 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Gerente</th>
+                                <th class="text-left px-4 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Categoria / Sub</th>
+                                <th class="text-right px-4 py-3 font-black uppercase text-[9px] tracking-wider text-slate-500">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="scopes-table-body" class="divide-y divide-slate-100 dark:divide-slate-800">
+                            <tr><td colspan="5" class="text-center py-8 text-slate-500">Clique na aba para carregar…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================ -->
+        <!-- PAINEL: BACKUPS                              -->
+        <!-- ============================================ -->
+        <section id="tab-panel-backups" class="hidden animate-fade-in">
+            <div class="glass-card rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+                    <div class="flex items-center gap-2">
+                        <div class="p-2 rounded-xl bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400">
+                            <i data-lucide="database-backup" class="w-4 h-4"></i>
+                        </div>
+                        <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">Snapshots e Restauração</h3>
+                    </div>
+                    <button onclick="createBackup()"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-[10px] font-black uppercase shadow-sm transition-all">
+                        <i data-lucide="camera" class="w-3 h-3"></i>
+                        Criar Snapshot
+                    </button>
+                </div>
+
+                <div id="backups-empty-state" class="hidden text-center py-12">
+                    <i data-lucide="database-backup" class="w-12 h-12 mx-auto text-slate-300 dark:text-slate-700 mb-3"></i>
+                    <p class="text-slate-500 text-sm font-semibold">Nenhum snapshot ainda</p>
+                    <p class="text-[11px] text-slate-400 mt-1">Crie o primeiro usando o botão acima.</p>
+                </div>
+
+                <div id="backups-list" class="rounded-xl border border-slate-200/60 dark:border-slate-700/60 max-h-[500px] overflow-y-auto">
+                    <div class="text-center py-8 text-slate-500">Clique na aba para carregar…</div>
+                </div>
+            </div>
+        </section>
+        <!-- ============================================ -->
+        <!-- PAINEL: ANÚNCIO GLOBAL                       -->
+        <!-- ============================================ -->
+        <section id="tab-panel-announce" class="hidden animate-fade-in">
+            <div class="glass-card rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center gap-2 mb-4">
+                    <div class="p-2 rounded-xl bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400">
+                        <i data-lucide="megaphone" class="w-4 h-4"></i>
+                    </div>
+                    <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">Enviar Anúncio Global</h3>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+                    <!-- ========= FORMULÁRIO ========= -->
+                    <div class="space-y-4">
+
+                        <!-- Título -->
+                        <div>
+                            <div class="flex items-center justify-between mb-1.5">
+                                <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Título</label>
+                                <span class="text-[9px] font-bold text-slate-400"><span id="announce-title-count">0</span>/60</span>
+                            </div>
+                            <input type="text" id="announce-title" maxlength="60" placeholder="Ex: Manutenção programada"
+                                   class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-purple-500" />
+                        </div>
+
+                        <!-- Mensagem -->
+                        <div>
+                            <div class="flex items-center justify-between mb-1.5">
+                                <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Mensagem *</label>
+                                <span class="text-[9px] font-bold text-slate-400"><span id="announce-msg-count">0</span>/300</span>
+                            </div>
+                            <textarea id="announce-message" rows="4" maxlength="300" placeholder="Detalhe o anúncio…"
+                                      class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 resize-none"></textarea>
+                        </div>
+
+                        <!-- Tipo -->
+                        <div>
+                            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Tipo</label>
+                            <div class="grid grid-cols-4 gap-2">
+                                <label class="cursor-pointer">
+                                    <input type="radio" name="announce-type" value="info" checked class="peer sr-only">
+                                    <div class="px-3 py-2 rounded-xl text-center text-[10px] font-black uppercase tracking-wider bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 peer-checked:bg-blue-500 peer-checked:text-white peer-checked:border-blue-500 transition">
+                                        ℹ️ Info
+                                    </div>
+                                </label>
+                                <label class="cursor-pointer">
+                                    <input type="radio" name="announce-type" value="success" class="peer sr-only">
+                                    <div class="px-3 py-2 rounded-xl text-center text-[10px] font-black uppercase tracking-wider bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 peer-checked:bg-emerald-500 peer-checked:text-white peer-checked:border-emerald-500 transition">
+                                        ✅ Sucesso
+                                    </div>
+                                </label>
+                                <label class="cursor-pointer">
+                                    <input type="radio" name="announce-type" value="warning" class="peer sr-only">
+                                    <div class="px-3 py-2 rounded-xl text-center text-[10px] font-black uppercase tracking-wider bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 peer-checked:bg-amber-500 peer-checked:text-white peer-checked:border-amber-500 transition">
+                                        ⚠️ Aviso
+                                    </div>
+                                </label>
+                                <label class="cursor-pointer">
+                                    <input type="radio" name="announce-type" value="critical" class="peer sr-only">
+                                    <div class="px-3 py-2 rounded-xl text-center text-[10px] font-black uppercase tracking-wider bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 peer-checked:bg-red-500 peer-checked:text-white peer-checked:border-red-500 transition">
+                                        ❌ Crítico
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Modo -->
+                        <div>
+                            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Destinatários</label>
+                            <div class="grid grid-cols-3 gap-2">
+                                <label class="cursor-pointer">
+                                    <input type="radio" name="announce-mode" value="todos" checked class="peer sr-only">
+                                    <div class="px-3 py-2 rounded-xl text-center text-[10px] font-black uppercase tracking-wider bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 peer-checked:bg-purple-600 peer-checked:text-white peer-checked:border-purple-600 transition">
+                                        🌐 Todos
+                                    </div>
+                                </label>
+                                <label class="cursor-pointer">
+                                    <input type="radio" name="announce-mode" value="perfis" class="peer sr-only">
+                                    <div class="px-3 py-2 rounded-xl text-center text-[10px] font-black uppercase tracking-wider bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 peer-checked:bg-purple-600 peer-checked:text-white peer-checked:border-purple-600 transition">
+                                        👥 Perfis
+                                    </div>
+                                </label>
+                                <label class="cursor-pointer">
+                                    <input type="radio" name="announce-mode" value="usuarios" class="peer sr-only">
+                                    <div class="px-3 py-2 rounded-xl text-center text-[10px] font-black uppercase tracking-wider bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 peer-checked:bg-purple-600 peer-checked:text-white peer-checked:border-purple-600 transition">
+                                        🎯 Específicos
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Picker: PERFIS -->
+                        <div id="announce-perfis-picker" class="hidden rounded-xl border border-slate-200 dark:border-slate-700 p-3 bg-slate-50 dark:bg-slate-800/40">
+                            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">Selecione os perfis</p>
+                            <div class="grid grid-cols-2 gap-2">
+                                <label class="flex items-center gap-2 p-2 rounded-lg cursor-pointer hover:bg-white dark:hover:bg-slate-700/40 has-[:checked]:bg-purple-50 dark:has-[:checked]:bg-purple-900/30 transition">
+                                    <input type="checkbox" name="announce-perfil" value="Supervisor" class="text-purple-500">
+                                    <span class="text-xs font-bold">👷 Supervisor</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg cursor-pointer hover:bg-white dark:hover:bg-slate-700/40 has-[:checked]:bg-purple-50 dark:has-[:checked]:bg-purple-900/30 transition">
+                                    <input type="checkbox" name="announce-perfil" value="Gerente" class="text-purple-500">
+                                    <span class="text-xs font-bold">👔 Gerente</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg cursor-pointer hover:bg-white dark:hover:bg-slate-700/40 has-[:checked]:bg-purple-50 dark:has-[:checked]:bg-purple-900/30 transition">
+                                    <input type="checkbox" name="announce-perfil" value="Validador" class="text-purple-500">
+                                    <span class="text-xs font-bold">🛡️ Validador</span>
+                                </label>
+                                <label class="flex items-center gap-2 p-2 rounded-lg cursor-pointer hover:bg-white dark:hover:bg-slate-700/40 has-[:checked]:bg-purple-50 dark:has-[:checked]:bg-purple-900/30 transition">
+                                    <input type="checkbox" name="announce-perfil" value="Desenvolvedor" class="text-purple-500">
+                                    <span class="text-xs font-bold">💻 Desenvolvedor</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Picker: USUÁRIOS ESPECÍFICOS -->
+                        <div id="announce-users-picker" class="hidden rounded-xl border border-slate-200 dark:border-slate-700 p-3 bg-slate-50 dark:bg-slate-800/40">
+                            <div class="flex items-center justify-between mb-2">
+                                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Selecione usuários</p>
+                                <span class="text-[10px] font-bold text-purple-600 dark:text-purple-400">
+                                    <span id="announce-users-selected-count">0</span> selecionado(s)
+                                </span>
+                            </div>
+                            <input type="text" id="announce-users-search" placeholder="🔎 Buscar por nome ou e-mail…"
+                                   class="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs mb-2 focus:outline-none focus:ring-2 focus:ring-purple-500" />
+                            <div id="announce-users-list" class="max-h-56 overflow-y-auto space-y-1">
+                                <p class="text-xs text-slate-400 text-center py-4">Escolha "Específicos" para carregar…</p>
+                            </div>
+                        </div>
+
+                        <!-- Info do target -->
+                        <div id="announce-target-info" class="rounded-xl bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800/40 px-3 py-2 text-[11px] text-purple-700 dark:text-purple-300 font-semibold">
+                            🌐 Este anúncio será enviado para <strong>todos</strong> os usuários.
+                        </div>
+
+                        <!-- Botão de envio -->
+                        <button onclick="abrirConfirmacaoAnuncio()"
+                                class="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white text-xs font-black uppercase shadow-lg transition-all">
+                            <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                            Enviar Anúncio
+                        </button>
+                    </div>
+
+                    <!-- ========= PREVIEW ========= -->
+                    <div>
+                        <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">Preview em tempo real</p>
+                        <div id="announce-preview" class="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-5 min-h-[200px] flex items-center justify-center text-center text-slate-400 text-sm">
+                            Digite a mensagem para ver o preview...
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================ -->
+        <!-- PAINEL: HISTÓRICO                            -->
+        <!-- ============================================ -->
+        <section id="tab-panel-history" class="hidden animate-fade-in">
+            <div class="glass-card rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+                    <div class="flex items-center gap-2">
+                        <div class="p-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                            <i data-lucide="history" class="w-4 h-4"></i>
+                        </div>
+                        <h3 class="text-sm font-black text-slate-800 dark:text-slate-100">Histórico de Auditoria</h3>
+                    </div>
+                    <button onclick="fetchLogs()"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold uppercase transition-colors">
+                        <i data-lucide="refresh-cw" class="w-3 h-3"></i>
+                        Recarregar
+                    </button>
+                </div>
+                <div id="logs-list" class="rounded-xl border border-slate-200/60 dark:border-slate-700/60 max-h-[600px] overflow-y-auto">
+                    <div class="text-center py-8 text-slate-500 text-sm">Carregando…</div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ============================================ -->
+    <!-- MODAL: USUÁRIO (Criar / Editar)              -->
+    <!-- ============================================ -->
+    <div id="user-modal" class="modal-base hidden fixed inset-0 z-[9996] bg-slate-950/70 backdrop-blur-sm items-center justify-center p-4">
+        <div class="modal-card glass-card rounded-3xl max-w-lg w-full p-6 shadow-2xl">
+            <div class="flex items-start justify-between gap-3 mb-5">
+                <div class="flex items-center gap-3">
+                    <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center flex-shrink-0">
+                        <i data-lucide="user-cog" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <h3 id="user-modal-title" class="text-lg font-black text-slate-800 dark:text-slate-100">Novo Usuário</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">Preencha os dados abaixo</p>
+                    </div>
+                </div>
+                <button onclick="closeUserModal()" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500" title="Fechar">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <div class="space-y-4">
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Nome completo *</label>
+                    <input type="text" id="user-input-nome" placeholder="Ex: João da Silva"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">E-mail *</label>
+                    <input type="email" id="user-input-email" placeholder="usuario@acme.example"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed" />
+                    <p class="text-[10px] text-slate-400 mt-1 italic">O e-mail é a chave primária — não pode ser alterado após criação.</p>
+                </div>
+
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Perfil *</label>
+                    <select id="user-input-perfil"
+                            class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <option value="supervisor">Supervisor</option>
+                        <option value="gerente">Gerente</option>
+                        <option value="gerente_nacional">Gerente Nacional (readonly)</option>
+                        <option value="validador">Validador</option>
+                        <option value="desenvolvedor">Desenvolvedor</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="flex gap-2 justify-end mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
+                <button onclick="closeUserModal()"
+                        class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold uppercase transition-colors">
+                    Cancelar
+                </button>
+                <button onclick="saveUser()"
+                        class="px-5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-black uppercase shadow-lg transition-all inline-flex items-center gap-2">
+                    <i data-lucide="save" class="w-3.5 h-3.5"></i>
+                    Salvar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================ -->
+    <!-- MODAL: VÍNCULO / ESCOPO                      -->
+    <!-- ============================================ -->
+    <div id="scope-modal" class="modal-base hidden fixed inset-0 z-[9996] bg-slate-950/70 backdrop-blur-sm items-center justify-center p-4">
+        <div class="modal-card glass-card rounded-3xl max-w-2xl w-full p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+
+            <div class="flex items-start justify-between gap-3 mb-5">
+                <div class="flex items-center gap-3">
+                    <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center flex-shrink-0">
+                        <i data-lucide="folder-tree" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <h3 id="scope-modal-title" class="text-lg font-black text-slate-800 dark:text-slate-100">Novo Vínculo</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">CAD ↔ Supervisor ↔ Categoria</p>
+                    </div>
+                </div>
+                <button onclick="closeScopeModal()" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500" title="Fechar">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">CAD *</label>
+                    <input type="text" id="scope-input-cad" list="dl-cads" placeholder="Ex: NP36"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                    <datalist id="dl-cads"></datalist>
+                </div>
+
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Cluster *</label>
+                    <input type="text" id="scope-input-cluster" placeholder="Ex: SP"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                </div>
+
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Supervisor</label>
+                    <input type="text" id="scope-input-supervisor" list="dl-supervisores" onblur="autofillScopeSupervisorEmail()" placeholder="Nome do supervisor"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                    <datalist id="dl-supervisores"></datalist>
+                </div>
+
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">E-mail Supervisor</label>
+                    <input type="email" id="scope-input-email-sup" list="dl-emails-sup" placeholder="supervisor@acme.example"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                    <datalist id="dl-emails-sup"></datalist>
+                </div>
+
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Gerente</label>
+                    <input type="text" id="scope-input-gerente" list="dl-gerentes" onblur="autofillScopeGerenteEmail()" placeholder="Nome do gerente"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                    <datalist id="dl-gerentes"></datalist>
+                </div>
+
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">E-mail Gerente</label>
+                    <input type="email" id="scope-input-email-ger" list="dl-emails-ger" placeholder="gerente@acme.example"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                    <datalist id="dl-emails-ger"></datalist>
+                </div>
+
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Categoria</label>
+                    <input type="text" id="scope-input-categoria" list="dl-categorias" onblur="autofillScopeContaContabil()" placeholder="Ex: Manutenção"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                    <datalist id="dl-categorias"></datalist>
+                </div>
+
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Sub Categoria</label>
+                    <input type="text" id="scope-input-sub" list="dl-sub-categorias" placeholder="Ex: Elétrica"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                    <datalist id="dl-sub-categorias"></datalist>
+                </div>
+
+                <div class="md:col-span-2">
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 block">Conta Contábil</label>
+                    <input type="text" id="scope-input-conta" placeholder="Preenchido automaticamente ao escolher categoria"
+                           class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                </div>
+            </div>
+
+            <div class="flex gap-2 justify-end mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
+                <button onclick="closeScopeModal()"
+                        class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold uppercase transition-colors">
+                    Cancelar
+                </button>
+                <button onclick="saveScope()"
+                        class="px-5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white text-xs font-black uppercase shadow-lg transition-all inline-flex items-center gap-2">
+                    <i data-lucide="save" class="w-3.5 h-3.5"></i>
+                    Salvar Vínculo
+                </button>
+            </div>
+        </div>
+    </div>
+    <!-- ============================================ -->
+    <!-- MODAL: DETALHE DA SOLICITAÇÃO (Aprovar/Rej.) -->
+    <!-- ============================================ -->
+    <div id="detail-modal" class="modal-base hidden fixed inset-0 z-[9996] bg-slate-950/80 backdrop-blur-sm items-center justify-center p-4">
+        <div class="modal-card glass-card rounded-3xl max-w-4xl w-full shadow-2xl max-h-[92vh] overflow-hidden flex flex-col">
+
+            <div class="px-6 py-5 border-b border-slate-100 dark:border-slate-800 bg-gradient-to-r from-indigo-50/40 to-purple-50/40 dark:from-indigo-900/20 dark:to-purple-900/20">
+                <div class="flex items-start justify-between gap-3">
+                    <div class="flex items-start gap-3 flex-1 min-w-0">
+                        <div class="p-3 rounded-2xl bg-gradient-to-br from-indigo-600 to-purple-600 text-white flex-shrink-0">
+                            <i data-lucide="clipboard-check" class="w-5 h-5"></i>
+                        </div>
+                        <div class="flex-1 min-w-0">
+                            <p class="text-[10px] font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400 mb-1">Solicitação de Alteração</p>
+                            <h3 id="detail-modal-title" class="text-lg font-black text-slate-800 dark:text-slate-100 truncate">—</h3>
+                            <p id="detail-modal-subtitle" class="text-xs text-slate-500 mt-0.5 truncate">—</p>
+                        </div>
+                    </div>
+                    <button onclick="closeSolicitacaoDetail()" class="p-2 rounded-xl hover:bg-white/50 dark:hover:bg-slate-800/50 text-slate-500 flex-shrink-0" title="Fechar">
+                        <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 mt-4 text-xs">
+                    <div class="bg-white/60 dark:bg-slate-900/40 rounded-xl px-3 py-2">
+                        <p class="text-[9px] font-bold uppercase text-slate-400 mb-0.5">Operador</p>
+                        <p id="detail-modal-operador" class="text-slate-700 dark:text-slate-200 font-semibold truncate">—</p>
+                    </div>
+                    <div class="bg-white/60 dark:bg-slate-900/40 rounded-xl px-3 py-2">
+                        <p class="text-[9px] font-bold uppercase text-slate-400 mb-0.5">Data / Hora</p>
+                        <p id="detail-modal-data" class="text-slate-700 dark:text-slate-200 font-semibold truncate">—</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-6 space-y-5">
+
+                <div class="rounded-2xl bg-amber-50/60 dark:bg-amber-900/10 border border-amber-200/60 dark:border-amber-900/30 p-4">
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400 mb-2 flex items-center gap-1.5">
+                        <i data-lucide="message-square-quote" class="w-3 h-3"></i>
+                        Justificativa do Operador
+                    </p>
+                    <p id="detail-modal-justificativa" class="text-sm text-slate-700 dark:text-slate-300 italic leading-relaxed">—</p>
+                </div>
+
+                <div class="grid grid-cols-3 gap-3">
+                    <div class="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                        <p class="text-[9px] font-bold uppercase text-slate-500 mb-1">Total Atual</p>
+                        <p id="detail-kpi-antigo" class="text-lg font-black text-slate-700 dark:text-slate-200 mono">—</p>
+                    </div>
+                    <div class="rounded-xl bg-indigo-50 dark:bg-indigo-900/20 p-3">
+                        <p class="text-[9px] font-bold uppercase text-indigo-600 dark:text-indigo-400 mb-1">Total Proposto</p>
+                        <p id="detail-kpi-novo" class="text-lg font-black text-indigo-700 dark:text-indigo-300 mono">—</p>
+                    </div>
+                    <div class="rounded-xl bg-emerald-50 dark:bg-emerald-900/20 p-3">
+                        <p class="text-[9px] font-bold uppercase text-emerald-600 dark:text-emerald-400 mb-1">Variação</p>
+                        <p id="detail-kpi-variacao" class="text-lg font-black text-emerald-700 dark:text-emerald-300 mono">—</p>
+                    </div>
+                </div>
+
+                <div>
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2 flex items-center gap-1.5">
+                        <i data-lucide="git-compare" class="w-3 h-3"></i>
+                        Comparativo Mês a Mês
+                    </p>
+                    <div id="detail-comparativo" class="rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                        <div class="text-center py-6 text-slate-500 text-sm">Carregando comparativo...</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30">
+                <div class="flex gap-2 justify-end">
+                    <button onclick="closeSolicitacaoDetail()"
+                            class="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold uppercase transition-colors">
+                        Cancelar
+                    </button>
+                    <button onclick="rejectSolicitacao()"
+                            class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 text-white text-xs font-black uppercase shadow-lg transition-all inline-flex items-center gap-2">
+                        <i data-lucide="x-circle" class="w-4 h-4"></i>
+                        Rejeitar
+                    </button>
+                    <button onclick="approveSolicitacao()"
+                            class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 text-white text-xs font-black uppercase shadow-lg transition-all inline-flex items-center gap-2">
+                        <i data-lucide="check-circle" class="w-4 h-4"></i>
+                        Aprovar
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================ -->
+    <!-- MODAL: CONFIRMAÇÃO DE ANÚNCIO                -->
+    <!-- ============================================ -->
+    <div id="modal-confirm-announce" class="modal-base hidden fixed inset-0 z-[9995] bg-slate-950/70 backdrop-blur-sm items-center justify-center p-4">
+        <div class="modal-card glass-card rounded-3xl max-w-lg w-full p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div class="flex items-start gap-3 mb-4">
+                <div class="p-3 rounded-2xl bg-gradient-to-br from-purple-600 to-pink-600 text-white flex-shrink-0">
+                    <i data-lucide="megaphone" class="w-5 h-5"></i>
+                </div>
+                <div class="flex-1">
+                    <h3 class="text-lg font-black text-slate-800 dark:text-slate-100">Confirmar envio?</h3>
+                    <p class="text-xs text-slate-500 mt-1">
+                        Este anúncio será enviado para
+                        <strong class="text-purple-600 dark:text-purple-400"><span id="announce-confirm-count">--</span> usuário(s)</strong>.
+                    </p>
+                </div>
+            </div>
+
+            <div class="mb-4">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">Prévia:</p>
+                <div id="announce-confirm-preview" class="rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-sm bg-slate-50 dark:bg-slate-800/40 min-h-[80px]">
+                    —
+                </div>
+            </div>
+
+            <div class="flex gap-2 justify-end pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button onclick="fecharConfirmacaoAnuncio()"
+                        class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold uppercase transition-colors">
+                    Cancelar
+                </button>
+                <button id="btn-confirm-anuncio" onclick="confirmarEnviarAnuncio()"
+                        class="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white text-xs font-black uppercase shadow-lg transition-all">
+                    <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                    Confirmar envio
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================ -->
+    <!-- MODAL: JANELA DE EDIÇÃO                      -->
+    <!-- ============================================ -->
+    <div id="modal-janela-edicao" class="hidden fixed inset-0 z-[9990] items-center justify-center p-4">
+        <div class="absolute inset-0 bg-slate-950/70 backdrop-blur-md" onclick="closeJanelaModal()"></div>
+        <div class="modal-card relative w-full max-w-2xl max-h-[92vh] bg-white dark:bg-slate-900 rounded-3xl shadow-2xl overflow-hidden flex flex-col">
+
+            <div id="janela-modal-header" class="px-6 py-5 text-white bg-gradient-to-br from-amber-600 via-orange-600 to-red-600 transition-colors duration-500">
+                <div class="flex items-start justify-between gap-4">
+                    <div class="flex-1 min-w-0">
+                        <p class="text-[10px] font-bold uppercase tracking-widest text-yellow-200 mb-1 flex items-center gap-1.5">
+                            <i data-lucide="calendar-clock" class="w-3 h-3"></i>
+                            Controle de Acesso · Desenvolvedor
+                        </p>
+                        <h2 class="text-xl sm:text-2xl font-black leading-tight flex items-center gap-2">
+                            <span id="janela-modal-icon" class="text-2xl">🔓</span>
+                            Janela de Edição do Forecast
+                        </h2>
+                        <p id="janela-modal-status-txt" class="text-xs text-white/90 mt-1.5 flex items-center gap-1.5">
+                            <i data-lucide="info" class="w-3 h-3"></i>
+                            Carregando...
+                        </p>
+                    </div>
+                    <div class="flex flex-col items-end gap-2">
+                        <span id="janela-modal-badge" class="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-white/20 backdrop-blur-sm">--</span>
+                        <button onclick="closeJanelaModal()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors">
+                            <i data-lucide="x" class="w-5 h-5"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-6 py-3 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-100 dark:border-amber-900/30 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                <i data-lucide="shield-check" class="w-3.5 h-3.5 mt-0.5 flex-shrink-0"></i>
+                <span>
+                    Quando a janela está <strong>fechada</strong>, supervisores ficam em modo somente leitura.
+                    <strong>Validadores e Desenvolvedores</strong> sempre podem editar.
+                </span>
+            </div>
+
+            <div class="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+                <div class="grid grid-cols-3 gap-3">
+                    <div class="px-3 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                        <p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Status atual</p>
+                        <p id="janela-kpi-status" class="text-base font-black text-slate-700 dark:text-slate-200 mt-0.5">--</p>
+                    </div>
+                    <div class="px-3 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200/40">
+                        <p class="text-[9px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Próxima ação</p>
+                        <p id="janela-kpi-proxima" class="text-base font-black text-emerald-700 dark:text-emerald-300 mt-0.5">--</p>
+                    </div>
+                    <div class="px-3 py-3 rounded-xl bg-slate-100 dark:bg-slate-800/40 border border-slate-200/40">
+                        <p class="text-[9px] font-bold uppercase tracking-wider text-slate-500">Última atualização</p>
+                        <p id="janela-kpi-ultima" class="text-[11px] font-bold text-slate-700 dark:text-slate-200 mt-0.5 truncate">--</p>
+                    </div>
+                </div>
+
+                <div>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-3 flex items-center gap-2">
+                        <i data-lucide="calendar-range" class="w-3.5 h-3.5"></i>
+                        Programar janela
+                    </h4>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">Início</label>
+                            <input id="janela-inicio" type="datetime-local"
+                                   class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+                        <div>
+                            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">Fim</label>
+                            <input id="janela-fim" type="datetime-local"
+                                   class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+                    </div>
+                    <p class="text-[10px] text-slate-400 mt-2 flex items-center gap-1.5">
+                        <i data-lucide="lightbulb" class="w-3 h-3"></i>
+                        Deixe <strong>ambos vazios</strong> para janela permanentemente aberta.
+                    </p>
+                </div>
+
+                <div>
+                    <label class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 flex items-center gap-1.5">
+                        <i data-lucide="message-square" class="w-3 h-3"></i>
+                        Mensagem para supervisores (opcional)
+                    </label>
+                    <textarea id="janela-mensagem" rows="2" maxlength="200"
+                              placeholder="Ex: Janela aberta para ajustes de NOV/DEZ até sexta 18h..."
+                              class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 resize-none"></textarea>
+                </div>
+
+                <div>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-3 flex items-center gap-2">
+                        <i data-lucide="zap" class="w-3.5 h-3.5"></i>
+                        Ações rápidas
+                    </h4>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button onclick="janelaAcaoRapida('abrir-agora', 'Liberar edição AGORA para supervisores?')"
+                                class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-black uppercase shadow-lg shadow-emerald-500/20 transition-all">
+                            <i data-lucide="unlock" class="w-3.5 h-3.5"></i>
+                            Abrir Agora
+                        </button>
+                        <button onclick="janelaAcaoRapida('fechar-agora', 'Fechar edição AGORA? Supervisores perdem acesso imediatamente.')"
+                                class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white text-xs font-black uppercase shadow-lg shadow-red-500/20 transition-all">
+                            <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+                            Fechar Agora
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-6 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex items-center justify-between gap-2">
+                <p id="janela-rodape-info" class="text-[10px] text-slate-400 italic flex-1 truncate">--</p>
+                <div class="flex items-center gap-2">
+                    <button onclick="closeJanelaModal()" class="px-5 py-2.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold uppercase">
+                        Cancelar
+                    </button>
+                    <button onclick="salvarJanelaEdicao()"
+                            class="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white text-xs font-black uppercase shadow-lg shadow-amber-500/30">
+                        <i data-lucide="save" class="w-3.5 h-3.5"></i>
+                        Salvar Configuração
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================ -->
+    <!-- FOOTER                                       -->
+    <!-- ============================================ -->
+    <footer class="fixed bottom-0 left-0 right-0 z-30 pointer-events-none">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-2">
+            <div class="flex items-center justify-between text-[9px] font-semibold text-slate-400 dark:text-slate-600">
+                <div class="flex items-center gap-2 pointer-events-auto">
+                    <span>Forecast SST v1.0 · Console DevOps</span>
+                    <span class="opacity-40">·</span>
+                    <span id="footer-last-sync">⚡ Tempo real ativo</span>
+                </div>
+                <div class="hidden sm:block pointer-events-auto opacity-60">© 2025 Acme Logística Brasil</div>
+            </div>
+        </div>
+    </footer>
+
+    <!-- =========================================== -->
+    <!-- SCRIPTS                                      -->
+    <!-- =========================================== -->
+    <script src="{{ url_for('static', filename='js/common.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/desenvolvedor.js') }}"></script>
+
+    <!-- SCRIPT DA JANELA DE EDIÇÃO -->
+    <script>
+        function openJanelaModal() {
+            const m = document.getElementById("modal-janela-edicao");
+            if (!m) return;
+            m.classList.remove("hidden");
+            m.classList.add("flex");
+            carregarJanelaEdicao();
+            if (window.lucide) window.lucide.createIcons();
+        }
+
+        function closeJanelaModal() {
+            const m = document.getElementById("modal-janela-edicao");
+            if (!m) return;
+            m.classList.add("hidden");
+            m.classList.remove("flex");
+        }
+
+        async function carregarJanelaEdicao() {
+            try {
+                const r = await fetch("/api/janela-edicao", { credentials: "include" });
+                if (!r.ok) return;
+                const j = await r.json();
+                renderJanelaEdicao(j);
+                atualizarStatusHeaderJanela(j);
+            } catch (e) {
+                console.error("[janela] erro:", e);
+            }
+        }
+
+        function atualizarStatusHeaderJanela(j) {
+            const label = document.getElementById("janela-header-status");
+            const dot = document.getElementById("janela-header-dot");
+            const dotMobile = document.getElementById("janela-header-dot-mobile");
+            if (!label) return;
+
+            const statusMap = {
+                ABERTA:   { txt: "ABERTA",   cls: "aberta" },
+                FECHADA:  { txt: "FECHADA",  cls: "fechada" },
+                AGENDADA: { txt: "AGENDADA", cls: "agendada" },
+            };
+            const s = statusMap[j.status] || statusMap.ABERTA;
+            label.textContent = s.txt;
+
+            [dot, dotMobile].forEach(d => {
+                if (!d) return;
+                d.classList.remove("aberta", "fechada", "agendada");
+                d.classList.add(s.cls);
+            });
+        }
+
+        function renderJanelaEdicao(j) {
+            const header = document.getElementById("janela-modal-header");
+            const icon = document.getElementById("janela-modal-icon");
+            const statusTxt = document.getElementById("janela-modal-status-txt");
+            const badge = document.getElementById("janela-modal-badge");
+            const kpiStatus = document.getElementById("janela-kpi-status");
+            const kpiProxima = document.getElementById("janela-kpi-proxima");
+            const kpiUltima = document.getElementById("janela-kpi-ultima");
+            const rodape = document.getElementById("janela-rodape-info");
+            const inpIni = document.getElementById("janela-inicio");
+            const inpFim = document.getElementById("janela-fim");
+            const inpMsg = document.getElementById("janela-mensagem");
+
+            if (!header) return;
+
+            const cfg = {
+                ABERTA: {
+                    header: "px-6 py-5 text-white transition-colors duration-500 bg-gradient-to-br from-emerald-600 via-teal-600 to-cyan-700",
+                    icon: "🔓", label: "Aberta",
+                },
+                FECHADA: {
+                    header: "px-6 py-5 text-white transition-colors duration-500 bg-gradient-to-br from-red-600 via-rose-600 to-pink-700",
+                    icon: "🔒", label: "Fechada",
+                },
+                AGENDADA: {
+                    header: "px-6 py-5 text-white transition-colors duration-500 bg-gradient-to-br from-amber-600 via-orange-600 to-red-600",
+                    icon: "⏳", label: "Agendada",
+                },
+            };
+            const c = cfg[j.status] || cfg.ABERTA;
+
+            header.className = c.header;
+            if (icon) icon.textContent = c.icon;
+            if (badge) badge.textContent = c.label;
+            if (statusTxt) statusTxt.innerHTML = `<i data-lucide="info" class="w-3 h-3"></i>${j.motivo || "—"}`;
+            if (kpiStatus) kpiStatus.textContent = c.label;
+            if (kpiProxima) {
+                if (j.status === "AGENDADA" && j.inicio) {
+                    kpiProxima.textContent = "Abre " + new Date(j.inicio).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+                } else if (j.status === "ABERTA" && j.fim) {
+                    kpiProxima.textContent = "Fecha " + new Date(j.fim).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+                } else if (j.status === "FECHADA") {
+                    kpiProxima.textContent = "Aguardando";
+                } else {
+                    kpiProxima.textContent = "Sem prazo";
+                }
+            }
+            if (kpiUltima) {
+                kpiUltima.textContent = j.atualizado_em ? new Date(j.atualizado_em).toLocaleString("pt-BR") : "Nunca";
+            }
+            if (inpIni) inpIni.value = (j.inicio || "").slice(0, 16);
+            if (inpFim) inpFim.value = (j.fim || "").slice(0, 16);
+            if (inpMsg) inpMsg.value = j.mensagem || "";
+            if (rodape) rodape.textContent = `Última alteração por ${j.atualizado_por || "—"}`;
+
+            if (window.lucide) window.lucide.createIcons();
+        }
+
+        async function salvarJanelaEdicao() {
+            const inicio = document.getElementById("janela-inicio").value;
+            const fim = document.getElementById("janela-fim").value;
+            const mensagem = document.getElementById("janela-mensagem").value;
+
+            try {
+                const r = await fetch("/api/janela-edicao", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "include",
+                    body: JSON.stringify({ inicio, fim, mensagem }),
+                });
+                const data = await r.json();
+                if (!r.ok) {
+                    alert("⚠️ " + (data.error || "Erro ao salvar"));
+                    return;
+                }
+                renderJanelaEdicao(data.janela);
+                atualizarStatusHeaderJanela(data.janela);
+                if (window.showToast) window.showToast("✅ Configuração da janela salva!", "success");
+                else alert("✅ Janela atualizada!");
+            } catch (e) {
+                alert("Erro de conexão: " + e.message);
+            }
+        }
+
+        async function janelaAcaoRapida(endpoint, msg) {
+            if (!confirm(msg)) return;
+            try {
+                const r = await fetch(`/api/janela-edicao/${endpoint}`, { method: "POST", credentials: "include" });
+                const data = await r.json();
+                if (!r.ok) { alert("⚠️ " + (data.error || "Erro")); return; }
+                renderJanelaEdicao(data.janela);
+                atualizarStatusHeaderJanela(data.janela);
+                if (window.showToast) {
+                    window.showToast(endpoint === "abrir-agora" ? "🔓 Janela aberta!" : "🔒 Janela fechada!", "success");
+                }
+            } catch (e) {
+                alert("Erro: " + e.message);
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", () => {
+            carregarJanelaEdicao();
+            setInterval(carregarJanelaEdicao, 30000);
+        });
+    </script>
+
+    <!-- Init geral + ESC handler -->
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+
+            // Preenche user info no header
+            fetch('/api/auth/me', { credentials: 'include' })
+                .then(r => r.ok ? r.json() : null)
+                .then(u => {
+                    if (!u) return;
+                    const n = document.getElementById('nav-user-name');
+                    const r = document.getElementById('nav-user-role');
+                    if (n) n.textContent = u.nome || u.email || '';
+                    if (r) r.textContent = u.nivel || 'Desenvolvedor';
+                }).catch(() => {});
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                const mj = document.getElementById('modal-janela-edicao');
+                if (mj && !mj.classList.contains('hidden')) { closeJanelaModal(); return; }
+
+                ['user-modal', 'scope-modal', 'detail-modal', 'modal-confirm-announce'].forEach(id => {
+                    const m = document.getElementById(id);
+                    if (m && m.classList.contains('show')) {
+                        m.classList.remove('show');
+                        m.classList.add('hide', 'hidden');
+                    }
+                });
+            }
+        });
+    </script>
+
+</body>
+</html>

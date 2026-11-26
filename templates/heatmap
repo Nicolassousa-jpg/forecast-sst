@@ -1,0 +1,568 @@
+<!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- MODAL: DRILLDOWN HEATMAP ✅ NOVO -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <div id="heatmap-drilldown-modal"
+         class="hidden fixed inset-0 z-[9994] items-center justify-center p-4">
+        <div class="absolute inset-0 bg-slate-950/80 backdrop-blur-lg"
+             onclick="fecharHeatmapDrilldown()"></div>
+        <div class="relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl
+                    shadow-2xl overflow-hidden max-h-[88vh] flex flex-col animate-scale-in">
+
+            <!-- Header -->
+            <div class="px-6 py-5 bg-gradient-to-br from-orange-500 to-red-600 text-white flex-shrink-0">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <p class="text-[10px] font-bold uppercase tracking-widest text-yellow-300 mb-1 flex items-center gap-1.5">
+                            <i data-lucide="flame" class="w-3 h-3"></i>
+                            Análise de Cluster · Heatmap
+                        </p>
+                        <h2 id="heatmap-dd-title" class="text-xl font-black leading-tight"></h2>
+                    </div>
+                    <button onclick="fecharHeatmapDrilldown()"
+                            class="p-2.5 rounded-xl hover:bg-white/20 transition-all">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Body -->
+            <div id="heatmap-dd-body" class="p-6 overflow-y-auto flex-1 space-y-4"></div>
+
+            <!-- Footer -->
+            <div class="px-6 py-4 border-t border-slate-200 dark:border-slate-800
+                        bg-slate-50/50 dark:bg-slate-900/50
+                        flex items-center justify-between flex-shrink-0">
+                <p class="text-[10px] text-slate-400 italic flex items-center gap-1.5">
+                    <i data-lucide="info" class="w-3 h-3"></i>
+                    Clique nas linhas para ver detalhes de um mês específico
+                </p>
+                <button onclick="fecharHeatmapDrilldown()"
+                        class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-slate-600 to-slate-700
+                               hover:from-slate-700 hover:to-slate-800 text-white text-xs font-bold
+                               transition-all shadow-md">
+                    Fechar
+                </button>
+            </div>
+        </div>
+    </div>
+
+
+     <!-- HEATMAP INTERATIVO -->
+<div class="glass-card rounded-2xl p-5 shadow-sm">
+
+    <!-- Header + controles -->
+    <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
+        <div>
+            <h3 class="text-sm font-black text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                <span class="w-1 h-6 rounded-full bg-gradient-to-b from-orange-500 to-red-500"></span>
+                Heatmap Interativo
+            </h3>
+            <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-1 ml-3">
+                Clique nas células para filtrar · responde aos filtros ativos
+            </p>
+        </div>
+        <span id="cockpit-heatmap-badge"
+              class="text-[10px] font-bold text-slate-400 italic whitespace-nowrap"></span>
+    </div>
+
+    <!-- Toolbar -->
+    <div class="flex flex-wrap items-center gap-2 mb-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+
+        <!-- Eixo Y -->
+        <div class="flex items-center gap-1.5">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Agrupar:</span>
+            <div class="flex rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700">
+                <button id="hm-eixo-cluster"
+                        onclick="setHeatmapEixo('cluster')"
+                        class="hm-eixo-btn active px-2.5 py-1.5 text-[10px] font-bold transition-colors
+                               bg-indigo-600 text-white">
+                    Cluster
+                </button>
+                <button id="hm-eixo-cad"
+                        onclick="setHeatmapEixo('cad')"
+                        class="hm-eixo-btn px-2.5 py-1.5 text-[10px] font-bold transition-colors
+                               bg-white dark:bg-slate-800 text-slate-500 hover:text-slate-700">
+                    CAD
+                </button>
+                <button id="hm-eixo-categoria"
+                        onclick="setHeatmapEixo('categoria')"
+                        class="hm-eixo-btn px-2.5 py-1.5 text-[10px] font-bold transition-colors
+                               bg-white dark:bg-slate-800 text-slate-500 hover:text-slate-700">
+                    Categoria
+                </button>
+            </div>
+        </div>
+
+        <!-- Escala de cor -->
+        <div class="flex items-center gap-1.5">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cor:</span>
+            <div class="flex rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700">
+                <button id="hm-cor-absoluto"
+                        onclick="setHeatmapCor('absoluto')"
+                        class="hm-cor-btn active px-2.5 py-1.5 text-[10px] font-bold transition-colors
+                               bg-indigo-600 text-white">
+                    Absoluto
+                </button>
+                <button id="hm-cor-relativo"
+                        onclick="setHeatmapCor('relativo')"
+                        class="hm-cor-btn px-2.5 py-1.5 text-[10px] font-bold transition-colors
+                               bg-white dark:bg-slate-800 text-slate-500 hover:text-slate-700">
+                    % por linha
+                </button>
+            </div>
+        </div>
+
+        <!-- Mostrar totais -->
+        <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg
+                       bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700
+                       cursor-pointer hover:bg-slate-100 transition-colors">
+            <input type="checkbox" id="hm-show-totais" checked
+                   onchange="renderCockpitHeatmap(obterDadosCockpit(), obterMesesFiltrados())"
+                   class="rounded text-indigo-600 w-3 h-3">
+            <span class="text-[10px] font-bold text-slate-500">Totais</span>
+        </label>
+
+        <!-- Meses futuros -->
+        <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg
+                       bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700
+                       cursor-pointer hover:bg-slate-100 transition-colors">
+            <input type="checkbox" id="hm-show-futuros" checked
+                   onchange="renderCockpitHeatmap(obterDadosCockpit(), obterMesesFiltrados())"
+                   class="rounded text-indigo-600 w-3 h-3">
+            <span class="text-[10px] font-bold text-slate-500">Futuros</span>
+        </label>
+
+        <!-- Limpar filtro heatmap -->
+        <button onclick="limparFiltroHeatmap()"
+                id="hm-btn-limpar"
+                class="hidden ml-auto px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-900/20
+                       text-red-600 dark:text-red-400 text-[10px] font-bold
+                       hover:bg-red-100 transition-colors flex items-center gap-1.5">
+            <i data-lucide="x" class="w-3 h-3"></i> Limpar filtro
+        </button>
+    </div>
+
+    <!-- Grid do heatmap -->
+    <div id="cockpit-heatmap-grid" class="overflow-x-auto"></div>
+
+    <!-- Legenda -->
+    <div class="flex items-center gap-2 mt-3 justify-end flex-wrap">
+        <span class="text-[9px] text-slate-400">Menor</span>
+        <div class="flex gap-1">
+            <div class="w-5 h-3 rounded" style="background:#dbeafe"></div>
+            <div class="w-5 h-3 rounded" style="background:#fed7aa"></div>
+            <div class="w-5 h-3 rounded" style="background:#fb923c"></div>
+            <div class="w-5 h-3 rounded" style="background:#ef4444"></div>
+        </div>
+        <span class="text-[9px] text-slate-400">Maior</span>
+        <span class="text-[9px] text-slate-400 ml-3 italic">
+            Clique para filtrar · duplo clique para resetar
+        </span>
+    </div>
+</div>
+
+// ============================================================
+// HEATMAP INTERATIVO — Cockpit Nacional
+// ============================================================
+
+// ── Estado do heatmap ─────────────────────────────────────────
+const _hmState = {
+    eixo:       'cluster',   // 'cluster' | 'cad' | 'categoria'
+    cor:        'absoluto',  // 'absoluto' | 'relativo'
+    filtroAtivo: null,       // valor do eixo selecionado (para highlight)
+};
+
+// ── Setters chamados pelos botões ────────────────────────────
+function setHeatmapEixo(eixo) {
+    _hmState.eixo       = eixo;
+    _hmState.filtroAtivo = null;
+    _atualizarBotoesHeatmap();
+    renderCockpitHeatmap(obterDadosCockpit(), obterMesesFiltrados());
+}
+
+function setHeatmapCor(cor) {
+    _hmState.cor = cor;
+    _atualizarBotoesHeatmap();
+    renderCockpitHeatmap(obterDadosCockpit(), obterMesesFiltrados());
+}
+
+function _atualizarBotoesHeatmap() {
+    // Eixo
+    ['cluster','cad','categoria'].forEach(e => {
+        const btn = document.getElementById(`hm-eixo-${e}`);
+        if (!btn) return;
+        const ativo = e === _hmState.eixo;
+        btn.className = btn.className
+            .replace(/bg-indigo-600 text-white|bg-white dark:bg-slate-800 text-slate-500/g, '');
+        btn.className += ativo
+            ? ' bg-indigo-600 text-white'
+            : ' bg-white dark:bg-slate-800 text-slate-500';
+    });
+    // Cor
+    ['absoluto','relativo'].forEach(c => {
+        const btn = document.getElementById(`hm-cor-${c}`);
+        if (!btn) return;
+        const ativo = c === _hmState.cor;
+        btn.className = btn.className
+            .replace(/bg-indigo-600 text-white|bg-white dark:bg-slate-800 text-slate-500/g, '');
+        btn.className += ativo
+            ? ' bg-indigo-600 text-white'
+            : ' bg-white dark:bg-slate-800 text-slate-500';
+    });
+    // Botão limpar
+    const btnLimpar = document.getElementById('hm-btn-limpar');
+    if (btnLimpar) {
+        btnLimpar.classList.toggle('hidden', !_hmState.filtroAtivo);
+    }
+}
+
+// ── Filtra cockpit pelo eixo clicado ──────────────────────────
+function filtrarPorHeatmap(valor) {
+    const eixo = _hmState.eixo;
+
+    // Toggle: clique no mesmo remove o filtro
+    if (_hmState.filtroAtivo === valor) {
+        limparFiltroHeatmap();
+        return;
+    }
+
+    _hmState.filtroAtivo = valor;
+    _atualizarBotoesHeatmap();
+
+    if (eixo === 'cluster') {
+        state.filters.cluster = valor;
+        const sel = document.getElementById('filter-cluster');
+        if (sel) sel.value = valor;
+
+    } else if (eixo === 'cad') {
+        state.filters.cads = [valor];
+
+    } else if (eixo === 'categoria') {
+        state.filters.categorias = [valor];
+    }
+
+    refreshFiltrosERender();
+    showToast(`🔍 Filtrando por: ${valor}`, 'info');
+}
+window.filtrarPorHeatmap = filtrarPorHeatmap;
+
+function limparFiltroHeatmap() {
+    const eixo = _hmState.eixo;
+    _hmState.filtroAtivo = null;
+    _atualizarBotoesHeatmap();
+
+    if (eixo === 'cluster') {
+        state.filters.cluster = 'ALL';
+        const sel = document.getElementById('filter-cluster');
+        if (sel) sel.value = 'ALL';
+    } else if (eixo === 'cad') {
+        state.filters.cads = [];
+    } else if (eixo === 'categoria') {
+        state.filters.categorias = [];
+    }
+
+    refreshFiltrosERender();
+    showToast('Filtro do heatmap removido.', 'info');
+}
+window.limparFiltroHeatmap = limparFiltroHeatmap;
+window.setHeatmapEixo = setHeatmapEixo;
+window.setHeatmapCor  = setHeatmapCor;
+
+// ── Paleta de cores ───────────────────────────────────────────
+function _hmGetColor(ratio) {
+    // ratio: 0→1
+    if (ratio === 0) return { bg: 'transparent', text: '#94a3b8', border: 'transparent' };
+    const r = Math.pow(ratio, 0.55); // suaviza contraste
+    const stops = [
+        [219, 234, 254],  // blue-100
+        [254, 215, 170],  // orange-200
+        [251, 146,  60],  // orange-400
+        [239,  68,  68],  // red-500
+    ];
+    const seg = r * (stops.length - 1);
+    const idx = Math.min(Math.floor(seg), stops.length - 2);
+    const t   = seg - idx;
+    const [r1,g1,b1] = stops[idx];
+    const [r2,g2,b2] = stops[idx + 1];
+    const rv = Math.round(r1 + (r2-r1)*t);
+    const gv = Math.round(g1 + (g2-g1)*t);
+    const bv = Math.round(b1 + (b2-b1)*t);
+    const brightness = (rv*299 + gv*587 + bv*114) / 1000;
+    return {
+        bg:     `rgb(${rv},${gv},${bv})`,
+        text:   brightness > 140 ? '#1e293b' : '#ffffff',
+        border: `rgba(${rv},${gv},${bv},0.5)`,
+    };
+}
+
+// ── Formata valor curto ───────────────────────────────────────
+function _hmFmt(v) {
+    if (!v || v === 0) return '—';
+    if (v >= 1_000_000) return 'R$' + (v/1_000_000).toFixed(1) + 'M';
+    if (v >= 1_000)     return 'R$' + (v/1_000).toFixed(0)     + 'k';
+    return 'R$' + Math.round(v);
+}
+
+// ── Render principal ──────────────────────────────────────────
+function renderCockpitHeatmap(dados, meses) {
+    const container = document.getElementById('cockpit-heatmap-grid');
+    if (!container) return;
+
+    const IGNORAR     = ['Testes', 'SEM_CLUSTER', ''];
+    const showTotais  = document.getElementById('hm-show-totais')?.checked  ?? true;
+    const showFuturos = document.getElementById('hm-show-futuros')?.checked ?? true;
+    const mesAtual    = new Date().getMonth(); // 0-indexed
+
+    // ── Filtra meses visíveis ──────────────────────────────
+    const mesesVisiveis = showFuturos
+        ? meses
+        : meses.filter(m => MESES_ORDEM.indexOf(m) <= mesAtual);
+
+    if (!mesesVisiveis.length) {
+        container.innerHTML = '<p class="text-xs text-slate-400 text-center py-6">Nenhum mês no período.</p>';
+        return;
+    }
+
+    // ── Campo do eixo Y ────────────────────────────────────
+    const campoEixo = {
+        cluster:   'CLUSTER_SST',
+        cad:       'CAD',
+        categoria: 'CATEGORIA',
+    }[_hmState.eixo] || 'CLUSTER_SST';
+
+    // ── Agrupa dados ───────────────────────────────────────
+    const mapa = {};
+    dados.forEach(row => {
+        const chave = String(row[campoEixo] || '').trim();
+        if (!chave || IGNORAR.includes(chave)) return;
+        if (!mapa[chave]) mapa[chave] = {};
+        mesesVisiveis.forEach(mes => {
+            mapa[chave][mes] = (mapa[chave][mes] || 0) + (parseValorSeguro(row[mes]) || 0);
+        });
+    });
+
+    const linhas = Object.keys(mapa).sort();
+    if (!linhas.length) {
+        container.innerHTML = '<p class="text-xs text-slate-400 text-center py-6">Nenhum dado com os filtros atuais.</p>';
+        return;
+    }
+
+    // ── Totais ─────────────────────────────────────────────
+    const totaisLinha = {};
+    const totaisMes   = {};
+    let   totalGeral  = 0;
+
+    linhas.forEach(l => {
+        totaisLinha[l] = mesesVisiveis.reduce((s, m) => s + (mapa[l][m] || 0), 0);
+        totalGeral += totaisLinha[l];
+    });
+    mesesVisiveis.forEach(m => {
+        totaisMes[m] = linhas.reduce((s, l) => s + (mapa[l][m] || 0), 0);
+    });
+
+    // ── Máximos para escala ────────────────────────────────
+    const maxGlobal = Math.max(...linhas.flatMap(l => mesesVisiveis.map(m => mapa[l][m] || 0))) || 1;
+    const maxPorLinha = {};
+    linhas.forEach(l => {
+        maxPorLinha[l] = Math.max(...mesesVisiveis.map(m => mapa[l][m] || 0)) || 1;
+    });
+
+    // ── Badge ──────────────────────────────────────────────
+    const badge = document.getElementById('cockpit-heatmap-badge');
+    if (badge) badge.textContent = `${linhas.length} ${_hmState.eixo}s · Total: ${formatCurrency(totalGeral)}`;
+
+    // ── Grid CSS ───────────────────────────────────────────
+    const nCols   = mesesVisiveis.length + (showTotais ? 2 : 1); // label + meses + total?
+    const colDefs = `160px repeat(${mesesVisiveis.length}, minmax(54px,1fr))${showTotais ? ' 80px' : ''}`;
+
+    let html = `<div class="grid gap-0.5 min-w-[600px]" style="grid-template-columns:${colDefs}">`;
+
+    // ── Header dos meses ───────────────────────────────────
+    const labelEixo = { cluster:'Cluster', cad:'CAD', categoria:'Categoria' }[_hmState.eixo];
+    html += `
+        <div class="px-2 py-1.5 text-[9px] font-bold uppercase tracking-widest
+                    text-slate-400 sticky left-0 bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm">
+            ${labelEixo}
+        </div>`;
+
+    mesesVisiveis.forEach(mes => {
+        const idxMes   = MESES_ORDEM.indexOf(mes);
+        const isAtual  = idxMes === mesAtual;
+        const isFuturo = idxMes > mesAtual;
+        html += `
+            <div class="text-center py-1.5 text-[9px] font-bold uppercase
+                        ${isAtual  ? 'text-indigo-600 dark:text-indigo-400 font-black' :
+                          isFuturo ? 'text-slate-300 dark:text-slate-600' :
+                                     'text-slate-400 dark:text-slate-500'}">
+                ${mes}
+                ${isAtual ? '<span class="block text-[7px] text-indigo-500">●</span>' : ''}
+            </div>`;
+    });
+
+    if (showTotais) {
+        html += `<div class="text-center py-1.5 text-[9px] font-bold uppercase text-slate-400">Total</div>`;
+    }
+
+    // ── Linhas de dados ────────────────────────────────────
+    linhas.forEach(chave => {
+        const isFiltered  = _hmState.filtroAtivo === chave;
+        const hasFilter   = !!_hmState.filtroAtivo;
+        const dimmed      = hasFilter && !isFiltered;
+
+        // Label da linha
+        html += `
+            <div class="flex items-center px-2 py-2 text-[10px] font-black
+                        text-slate-700 dark:text-slate-200 leading-tight truncate
+                        rounded-l-lg cursor-pointer transition-all
+                        ${isFiltered ? 'bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300' :
+                                       'bg-white/40 dark:bg-slate-800/40 hover:bg-indigo-50/60 dark:hover:bg-indigo-900/20'}
+                        ${dimmed ? 'opacity-30' : ''}"
+                 onclick="filtrarPorHeatmap('${escapeAttr(chave)}')"
+                 title="${escapeAttr(chave)}${isFiltered ? ' · clique para remover filtro' : ' · clique para filtrar'}">
+                ${isFiltered ? '<span class="mr-1 text-indigo-500">▶</span>' : ''}
+                <span class="truncate">${escapeHTML(chave)}</span>
+            </div>`;
+
+        // Células dos meses
+        mesesVisiveis.forEach(mes => {
+            const val      = mapa[chave][mes] || 0;
+            const idxMes   = MESES_ORDEM.indexOf(mes);
+            const isAtual  = idxMes === mesAtual;
+            const isFuturo = idxMes > mesAtual;
+
+            // Ratio para cor
+            const ratio = _hmState.cor === 'relativo'
+                ? (val / maxPorLinha[chave])
+                : (val / maxGlobal);
+
+            const { bg, text } = val > 0 ? _hmGetColor(ratio) : { bg: 'transparent', text: '#94a3b8' };
+
+            const pctMax  = (ratio * 100).toFixed(0);
+            const pctTotal = totalGeral > 0 ? ((val / totalGeral) * 100).toFixed(1) : '0';
+
+            html += `
+                <div class="relative group/hc rounded transition-all duration-150
+                            cursor-pointer hover:scale-[1.08] hover:z-20 hover:shadow-xl
+                            ${isAtual  ? 'ring-1 ring-indigo-400 ring-offset-0' : ''}
+                            ${isFuturo && val === 0 ? 'opacity-20' : ''}
+                            ${dimmed ? 'opacity-20' : ''}"
+                     style="background:${bg}; min-height:44px;"
+                     onclick="filtrarPorHeatmap('${escapeAttr(chave)}')"
+                     title="${escapeAttr(chave)} · ${mes}">
+
+                    <div class="flex flex-col items-center justify-center h-full p-1"
+                         style="min-height:44px;">
+                        <span class="text-[10px] font-black leading-none"
+                              style="color:${text}">
+                            ${_hmFmt(val)}
+                        </span>
+                        ${val > 0
+                            ? `<span class="text-[8px] opacity-75 mt-0.5" style="color:${text}">
+                                ${_hmState.cor === 'relativo' ? pctMax + '%' : pctTotal + '%'}
+                               </span>`
+                            : ''}
+                    </div>
+
+                    <!-- Tooltip rico -->
+                    <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50
+                                hidden group-hover/hc:flex flex-col gap-1
+                                bg-slate-900/95 text-white text-[10px] rounded-xl
+                                px-3 py-2.5 shadow-2xl whitespace-nowrap pointer-events-none
+                                border border-slate-700">
+                        <div class="font-black text-[11px] text-white border-b border-slate-700 pb-1 mb-1">
+                            ${escapeHTML(chave)} · ${mes}
+                        </div>
+                        <div class="flex justify-between gap-4">
+                            <span class="text-slate-400">Valor</span>
+                            <span class="font-bold">${formatCurrency(val)}</span>
+                        </div>
+                        <div class="flex justify-between gap-4">
+                            <span class="text-slate-400">% do total</span>
+                            <span class="font-bold text-indigo-300">${pctTotal}%</span>
+                        </div>
+                        <div class="flex justify-between gap-4">
+                            <span class="text-slate-400">% da linha</span>
+                            <span class="font-bold text-orange-300">${pctMax}%</span>
+                        </div>
+                        <div class="text-center text-[9px] text-slate-500 mt-1 pt-1 border-t border-slate-700">
+                            ${isFiltered ? '🔴 Clique para remover filtro' : '🔵 Clique para filtrar'}
+                        </div>
+                    </div>
+                </div>`;
+        });
+
+        // Total da linha
+        if (showTotais) {
+            const total      = totaisLinha[chave];
+            const ratioTotal = total / (maxGlobal * mesesVisiveis.length || 1);
+            const { bg: bgT, text: textT } = total > 0
+                ? _hmGetColor(Math.min(ratioTotal * mesesVisiveis.length, 1))
+                : { bg: 'transparent', text: '#94a3b8' };
+
+            html += `
+                <div class="flex flex-col items-center justify-center rounded-r-lg
+                            cursor-pointer transition-all hover:scale-105 hover:shadow-lg
+                            ${dimmed ? 'opacity-20' : ''}"
+                     style="background:${bgT}; min-height:44px;"
+                     onclick="filtrarPorHeatmap('${escapeAttr(chave)}')"
+                     title="Total de ${escapeAttr(chave)}">
+                    <span class="text-[10px] font-black" style="color:${textT}">${_hmFmt(total)}</span>
+                    <span class="text-[8px] opacity-70" style="color:${textT}">
+                        ${totalGeral > 0 ? ((total/totalGeral)*100).toFixed(0) + '%' : ''}
+                    </span>
+                </div>`;
+        }
+    });
+
+    // ── Linha de totais por mês ────────────────────────────
+    if (showTotais) {
+        html += `
+            <div class="px-2 py-1.5 text-[9px] font-bold uppercase text-slate-400
+                        flex items-center sticky left-0 bg-white/80 dark:bg-slate-900/80
+                        backdrop-blur-sm rounded-l-lg mt-0.5">
+                Total
+            </div>`;
+
+        mesesVisiveis.forEach(mes => {
+            const soma         = totaisMes[mes] || 0;
+            const ratioTotMes  = soma / (maxGlobal * linhas.length || 1);
+            const { bg, text } = soma > 0
+                ? _hmGetColor(Math.min(ratioTotMes * linhas.length * 0.4, 1))
+                : { bg: '#f8fafc', text: '#94a3b8' };
+
+            html += `
+                <div class="flex items-center justify-center rounded mt-0.5 py-1.5"
+                     style="background:${bg}; opacity:0.85;">
+                    <span class="text-[9px] font-black" style="color:${text}">${_hmFmt(soma)}</span>
+                </div>`;
+        });
+
+        html += `
+            <div class="flex items-center justify-center rounded-r-lg mt-0.5 py-1.5
+                        bg-indigo-100 dark:bg-indigo-900/40">
+                <span class="text-[9px] font-black text-indigo-700 dark:text-indigo-300">
+                    ${_hmFmt(totalGeral)}
+                </span>
+            </div>`;
+    }
+
+    html += `</div>`;
+    container.innerHTML = html;
+}
+
+// ── Filtra cockpit pelo cluster clicado no heatmap ──────────
+function filtrarPorCluster(nomeCluster) {
+    const sel = document.getElementById('filter-cluster');
+    if (!sel) return;
+    // toggle: se já está filtrado por esse cluster, limpa
+    if (state.filters.cluster === nomeCluster) {
+        state.filters.cluster = 'ALL';
+        sel.value = 'ALL';
+    } else {
+        state.filters.cluster = nomeCluster;
+        sel.value = nomeCluster;
+    }
+    refreshFiltrosERender();
+    showToast(`Filtro: ${state.filters.cluster === 'ALL' ? 'Todos os clusters' : nomeCluster}`, 'info');
+}
+window.filtrarPorCluster = filtrarPorCluster;

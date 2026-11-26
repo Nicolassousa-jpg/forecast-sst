@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Forecast SST — Sistema de Planejamento de Capacidade do Acme Logística">
+    <title>Forecast SST — Login</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        'brand-blue': '#1E2A5A',
+                        'brand-yellow': '#5EEAD4',
+                        'brand-light-blue': '#2563EB'
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif']
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Fonte Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', system-ui, sans-serif;
+            min-height: 100vh;
+        }
+
+        /* Gradient de fundo */
+        .login-bg-light {
+            background:
+                radial-gradient(circle at 20% 30%, rgba(52, 131, 250, 0.15) 0%, transparent 50%),
+                radial-gradient(circle at 80% 70%, rgba(45, 50, 119, 0.12) 0%, transparent 50%),
+                linear-gradient(135deg, #f1f5f9 0%, #e0e7ff 100%);
+        }
+        .dark .login-bg-light {
+            background:
+                radial-gradient(circle at 20% 30%, rgba(52, 131, 250, 0.12) 0%, transparent 50%),
+                radial-gradient(circle at 80% 70%, rgba(94, 234, 212, 0.05) 0%, transparent 50%),
+                linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+        }
+
+        /* Animação do card */
+        .login-card {
+            animation: cardEnter 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+            opacity: 0;
+            transform: translateY(20px) scale(0.96);
+        }
+        @keyframes cardEnter {
+            to {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+
+        /* Logo pulse sutil */
+        .brand-logo-glow {
+            box-shadow: 0 0 40px rgba(94, 234, 212, 0.3);
+        }
+
+        /* Botão entrar */
+        .btn-submit {
+            background: linear-gradient(135deg, #1E2A5A 0%, #2563EB 100%);
+            transition: all 0.2s ease;
+        }
+        .btn-submit:hover:not(:disabled) {
+            transform: translateY(-1px);
+            box-shadow: 0 10px 25px rgba(52, 131, 250, 0.4);
+        }
+        .btn-submit:active:not(:disabled) {
+            transform: translateY(0);
+        }
+        .btn-submit:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        /* Spinner do botão */
+        .btn-spinner {
+            width: 18px;
+            height: 18px;
+            border: 2.5px solid rgba(255, 255, 255, 0.3);
+            border-top-color: white;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        /* Input focus glow */
+        .input-field:focus {
+            box-shadow: 0 0 0 4px rgba(52, 131, 250, 0.12);
+        }
+
+        /* Para evitar flash de tema errado */
+        html.dark { color-scheme: dark; }
+
+        /* ============================================== */
+        /* 🆕 MODAL ESQUECI MINHA SENHA                    */
+        /* ============================================== */
+
+        #forgot-modal.is-open {
+            display: flex !important;
+            animation: modalFadeIn 0.2s ease-out;
+        }
+        #forgot-modal.is-open #forgot-card {
+            animation: modalCardEnter 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        @keyframes modalFadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        @keyframes modalCardEnter {
+            from {
+                opacity: 0;
+                transform: translateY(20px) scale(0.95);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+
+        /* Checkboxes de CAD */
+        .cad-item {
+            display: flex;
+            align-items: center;
+            gap: 0.625rem;
+            padding: 0.5rem 0.75rem;
+            border-radius: 0.625rem;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            user-select: none;
+        }
+        .cad-item:hover {
+            background: rgba(52, 131, 250, 0.08);
+        }
+        .dark .cad-item:hover {
+            background: rgba(94, 234, 212, 0.05);
+        }
+        .cad-item input[type="checkbox"] {
+            width: 16px;
+            height: 16px;
+            accent-color: #2563EB;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .cad-item span {
+            font-size: 12px;
+            font-weight: 600;
+            color: rgb(51, 65, 85);
+        }
+        .dark .cad-item span {
+            color: rgb(203, 213, 225);
+        }
+        .cad-item.is-checked {
+            background: rgba(52, 131, 250, 0.12);
+        }
+        .dark .cad-item.is-checked {
+            background: rgba(94, 234, 212, 0.08);
+        }
+
+        /* Scrollbar */
+        #cads-container::-webkit-scrollbar { width: 6px; }
+        #cads-container::-webkit-scrollbar-track { background: transparent; }
+        #cads-container::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.3);
+            border-radius: 3px;
+        }
+        #cads-container::-webkit-scrollbar-thumb:hover {
+            background: rgba(148, 163, 184, 0.5);
+        }
+    </style>
+
+    <!-- Aplica tema antes do paint -->
+    <script>
+        (function() {
+            const saved = localStorage.getItem('theme');
+            if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('dark');
+            }
+        })();
+    </script>
+</head>
+<body class="login-bg-light text-slate-800 dark:text-slate-200 transition-colors">
+
+    <!-- Toggle de tema -->
+    <button id="theme-toggle"
+            onclick="toggleDarkMode()"
+            class="fixed top-5 right-5 z-50 p-3 rounded-full bg-white/80 dark:bg-slate-800/80 backdrop-blur-md shadow-lg hover:scale-105 transition-transform border border-slate-200/50 dark:border-slate-700/50"
+            aria-label="Alternar tema claro/escuro"
+            title="Alternar tema">
+        <i data-lucide="sun" class="w-5 h-5 hidden dark:inline text-yellow-400"></i>
+        <i data-lucide="moon" class="w-5 h-5 inline dark:hidden text-slate-700"></i>
+    </button>
+
+    <!-- Container principal -->
+    <div class="min-h-screen flex items-center justify-center px-4 py-10">
+        <div class="login-card w-full max-w-md">
+
+            <!-- Card de login -->
+            <div class="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200/50 dark:border-slate-800/80 overflow-hidden">
+
+                <!-- Header com logo -->
+                <div class="px-8 pt-10 pb-6 text-center bg-gradient-to-b from-slate-50 to-white dark:from-slate-800/50 dark:to-slate-900">
+                    <div class="inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-brand-yellow brand-logo-glow mb-5 transform rotate-3">
+                        <span class="text-brand-blue text-4xl font-black tracking-tight transform -rotate-3">A</span>
+                    </div>
+
+                    <h1 class="text-2xl font-black text-brand-blue dark:text-white mb-1">
+                        Forecast SST
+                    </h1>
+                    <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                        Planejamento de Capacidade
+                    </p>
+                    <p class="text-[10px] text-slate-400 dark:text-slate-500 mt-2">
+                        Acme Logística · empresa fictícia
+                    </p>
+                </div>
+
+                <!-- Formulário -->
+                <form id="login-form" class="px-8 py-6 space-y-5" autocomplete="on">
+
+                    <!-- Mensagem de erro inline -->
+                    <div id="login-error"
+                         class="hidden p-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-900/50 flex items-start gap-2">
+                        <i data-lucide="alert-circle" class="w-4 h-4 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5"></i>
+                        <p id="login-error-msg" class="text-xs font-semibold text-red-700 dark:text-red-300"></p>
+                    </div>
+
+                    <!-- Campo E-mail -->
+                    <div>
+                        <label for="login-email" class="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-2 tracking-wide">
+                            E-mail Corporativo
+                        </label>
+                        <div class="relative">
+                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <i data-lucide="mail" class="w-4 h-4 text-slate-400"></i>
+                            </div>
+                            <input
+                                type="email"
+                                id="login-email"
+                                name="email"
+                                required
+                                autocomplete="email"
+                                autofocus
+                                placeholder="seu.nome@acme.example"
+                                class="input-field w-full pl-10 pr-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-brand-light-blue dark:focus:border-brand-light-blue transition-all">
+                        </div>
+                    </div>
+
+                    <!-- Campo Senha -->
+                    <div>
+                        <label for="login-password" class="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-2 tracking-wide">
+                            Senha
+                        </label>
+                        <div class="relative">
+                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <i data-lucide="lock" class="w-4 h-4 text-slate-400"></i>
+                            </div>
+                            <input
+                                type="password"
+                                id="login-password"
+                                name="password"
+                                required
+                                autocomplete="current-password"
+                                placeholder="••••••••"
+                                class="input-field w-full pl-10 pr-12 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-brand-light-blue dark:focus:border-brand-light-blue transition-all">
+                            <button
+                                type="button"
+                                id="toggle-password"
+                                onclick="togglePasswordVisibility()"
+                                class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+                                aria-label="Mostrar/ocultar senha"
+                                title="Mostrar/ocultar senha">
+                                <i id="toggle-password-icon" data-lucide="eye" class="w-4 h-4 pointer-events-none"></i>
+                            </button>
+                        </div>
+                        <p class="text-[10px] text-slate-400 dark:text-slate-500 mt-2 italic">
+                            Em caso de primeiro acesso, utilize a senha padrão fornecida pelo administrador.
+                        </p>
+                    </div>
+
+                    <!-- Botão Entrar -->
+                    <button
+                        type="submit"
+                        id="btn-login"
+                        class="btn-submit w-full py-3.5 rounded-xl text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg">
+                        <span id="btn-login-label" class="flex items-center gap-2">
+                            <i data-lucide="log-in" class="w-4 h-4"></i>
+                            Entrar
+                        </span>
+                        <span id="btn-login-loading" class="hidden items-center gap-2">
+                            <span class="btn-spinner"></span>
+                            Autenticando...
+                        </span>
+                    </button>
+
+                    <!-- 🆕 Link Esqueci minha senha -->
+                    <div class="text-center pt-1">
+                        <button
+                            type="button"
+                            onclick="openForgotPassword()"
+                            class="text-xs font-semibold text-brand-light-blue hover:text-brand-blue dark:hover:text-brand-yellow transition-colors inline-flex items-center gap-1.5 group">
+                            <i data-lucide="key-round" class="w-3.5 h-3.5 group-hover:rotate-12 transition-transform"></i>
+                            Esqueci minha senha
+                        </button>
+                    </div>
+
+                </form>
+
+                {% if demo_mode %}
+                <!-- Contas de demonstração (só aparece com DEMO_MODE=1) -->
+                <div id="demo-accounts" class="mx-8 mb-6 p-4 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40">
+                    <p class="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1">Modo demonstração</p>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mb-3">Dados fictícios. Escolha um perfil para entrar (senha <code class="font-mono font-bold text-slate-700 dark:text-slate-200">demo1234</code>).</p>
+                    <div class="grid grid-cols-2 gap-2">
+                        {% for d in demo_accounts %}
+                        <button type="button" class="demo-login text-left px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-brand-light-blue hover:-translate-y-px transition-all"
+                                data-email="{{ d.email }}">
+                            <span class="block text-xs font-bold text-brand-blue dark:text-white">{{ d.perfil }}</span>
+                            <span class="block text-[10px] text-slate-400 truncate">{{ d.descricao }}</span>
+                        </button>
+                        {% endfor %}
+                    </div>
+                </div>
+                <script>
+                    document.querySelectorAll('.demo-login').forEach(function (btn) {
+                        btn.addEventListener('click', function () {
+                            document.getElementById('login-email').value = btn.dataset.email;
+                            document.getElementById('login-password').value = 'demo1234';
+                            var form = document.getElementById('login-form');
+                            if (form.requestSubmit) form.requestSubmit(); else form.submit();
+                        });
+                    });
+                </script>
+                {% endif %}
+
+                <!-- Footer do card -->
+                <div class="px-8 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
+                    <p class="text-[10px] text-center text-slate-400 dark:text-slate-500">
+                        Acesso restrito · Sistema interno autenticado
+                    </p>
+                </div>
+            </div>
+
+            <!-- Versão -->
+            <p class="text-center mt-6 text-[10px] text-slate-400 dark:text-slate-600 font-semibold">
+                Forecast SST v1.0 · © 2026 Acme Logística
+            </p>
+        </div>
+    </div>
+
+<!-- ============================================================== -->
+    <!-- 🆕 MODAL: ESQUECI MINHA SENHA                                   -->
+    <!-- ============================================================== -->
+    <div id="forgot-modal"
+         class="hidden fixed inset-0 z-[100] items-center justify-center p-4 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm"
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="forgot-title">
+
+        <div id="forgot-card"
+             class="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200/50 dark:border-slate-800/80 w-full max-w-lg max-h-[92vh] overflow-hidden flex flex-col">
+
+            <!-- HEADER -->
+            <div class="px-7 pt-6 pb-4 border-b border-slate-100 dark:border-slate-800 bg-gradient-to-b from-slate-50 to-white dark:from-slate-800/50 dark:to-slate-900 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-brand-yellow/20 dark:bg-brand-yellow/10 flex items-center justify-center">
+                        <i data-lucide="shield-check" class="w-5 h-5 text-brand-blue dark:text-brand-yellow"></i>
+                    </div>
+                    <div>
+                        <h2 id="forgot-title" class="text-base font-black text-brand-blue dark:text-white">
+                            Recuperar Senha
+                        </h2>
+                        <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                            Verificação de Identidade
+                        </p>
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    onclick="closeForgotPassword()"
+                    class="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    aria-label="Fechar"
+                    title="Fechar">
+                    <i data-lucide="x" class="w-4 h-4 pointer-events-none"></i>
+                </button>
+            </div>
+
+            <!-- CONTEÚDO ROLÁVEL -->
+            <div id="forgot-body" class="flex-1 overflow-y-auto px-7 py-5">
+
+                <!-- ETAPA 1: FORMULÁRIO -->
+                <form id="forgot-form" class="space-y-4">
+
+                    <!-- Erro inline -->
+                    <div id="forgot-error"
+                         class="hidden p-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-900/50 flex items-start gap-2">
+                        <i data-lucide="alert-circle" class="w-4 h-4 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5"></i>
+                        <p id="forgot-error-msg" class="text-xs font-semibold text-red-700 dark:text-red-300"></p>
+                    </div>
+
+                    <!-- E-mail -->
+                    <div>
+                        <label for="forgot-email" class="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-2 tracking-wide">
+                            E-mail Corporativo
+                        </label>
+                        <div class="relative">
+                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <i data-lucide="mail" class="w-4 h-4 text-slate-400"></i>
+                            </div>
+                            <input
+                                type="email"
+                                id="forgot-email"
+                                required
+                                placeholder="seu.nome@acme.example"
+                                class="input-field w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-brand-light-blue transition-all">
+                        </div>
+                    </div>
+
+                    <!-- CAPTCHA -->
+                    <div>
+                        <label class="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-2 tracking-wide">
+                            Verificação Anti-bot
+                        </label>
+                        <div class="flex items-center gap-2">
+                            <div class="flex-1 px-4 py-2.5 rounded-xl bg-brand-yellow/10 dark:bg-brand-yellow/5 border border-brand-yellow/30 dark:border-brand-yellow/20">
+                                <p id="captcha-question" class="text-sm font-bold text-brand-blue dark:text-brand-yellow text-center select-none">
+                                    Carregando...
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onclick="reloadCaptcha()"
+                                class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors text-slate-600 dark:text-slate-300"
+                                aria-label="Gerar nova pergunta"
+                                title="Trocar pergunta">
+                                <i data-lucide="refresh-cw" class="w-4 h-4 pointer-events-none"></i>
+                            </button>
+                        </div>
+                        <input
+                            type="number"
+                            id="forgot-captcha-answer"
+                            required
+                            placeholder="Digite a resposta"
+                            class="input-field w-full mt-2 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-brand-light-blue transition-all">
+                    </div>
+
+                    <!-- Divisor -->
+                    <div class="flex items-center gap-2 pt-1">
+                        <div class="flex-1 h-px bg-slate-200 dark:bg-slate-700"></div>
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                            Verificação de Identidade
+                        </span>
+                        <div class="flex-1 h-px bg-slate-200 dark:bg-slate-700"></div>
+                    </div>
+
+                    <!-- Nome -->
+                    <div>
+                        <label for="forgot-nome" class="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-2 tracking-wide">
+                            Nome
+                        </label>
+                        <div class="relative">
+                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <i data-lucide="user" class="w-4 h-4 text-slate-400"></i>
+                            </div>
+                            <input
+                                type="text"
+                                id="forgot-nome"
+                                placeholder="Como aparece no sistema"
+                                class="input-field w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-brand-light-blue transition-all">
+                        </div>
+                    </div>
+
+                    <!-- Lista de CADs -->
+                    <div>
+                        <label class="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-2 tracking-wide">
+                            CADs sob sua Responsabilidade
+                        </label>
+                        <div id="cads-container" class="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 max-h-56 overflow-y-auto p-2 space-y-1">
+                            <p class="text-xs text-slate-400 text-center py-6">Carregando CADs...</p>
+                        </div>
+                        <p class="text-[10px] text-slate-400 dark:text-slate-500 mt-2 italic">
+                            Marque <strong>todos</strong> os CADs que você atende.
+                        </p>
+                    </div>
+                    
+                </form>
+
+                <!-- ETAPA 2: SUCESSO -->
+                <div id="forgot-success" class="hidden text-center py-6">
+                    <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-green-100 dark:bg-green-900/30 mb-4">
+                        <i data-lucide="check-circle-2" class="w-8 h-8 text-green-600 dark:text-green-400"></i>
+                    </div>
+                    <h3 class="text-base font-black text-brand-blue dark:text-white mb-3">
+                        Solicitação Processada
+                    </h3>
+                    <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-sm mx-auto">
+                        Sua solicitação foi processada. Entre com a <strong>senha padrão</strong> e, em seguida, você criará sua nova senha pessoal de forma segura.
+                    </p>
+                </div>
+
+            </div>
+
+            <!-- FOOTER -->
+            <div id="forgot-footer" class="px-7 py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex items-center justify-between gap-3">
+
+                <!-- Botões enquanto está no form -->
+                <div id="forgot-form-actions" class="flex items-center justify-between gap-3 w-full">
+                    <button
+                        type="button"
+                        onclick="closeForgotPassword()"
+                        class="px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center gap-1.5">
+                        <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+                        Voltar
+                    </button>
+                    <button
+                        type="button"
+                        id="btn-forgot-submit"
+                        onclick="submitForgotPassword()"
+                        class="btn-submit px-5 py-2.5 rounded-xl text-white font-bold text-xs uppercase tracking-wide flex items-center gap-2 shadow-lg">
+                        <span id="btn-forgot-label" class="flex items-center gap-2">
+                            <i data-lucide="shield-check" class="w-4 h-4"></i>
+                            Verificar e Redefinir
+                        </span>
+                        <span id="btn-forgot-loading" class="hidden items-center gap-2">
+                            <span class="btn-spinner"></span>
+                            Processando...
+                        </span>
+                    </button>
+                </div>
+
+                <!-- Botão quando está na tela de sucesso -->
+                <div id="forgot-success-actions" class="hidden w-full">
+                    <button
+                        type="button"
+                        onclick="closeForgotPassword()"
+                        class="btn-submit w-full py-3 rounded-xl text-white font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg">
+                        <i data-lucide="log-in" class="w-4 h-4"></i>
+                        Voltar ao Login
+                    </button>
+                </div>
+
+            </div>
+
+        </div>
+    </div>
+    <!-- 🔚 FIM DO MODAL -->
+
+    <!-- Socket.IO Client -->
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+
+    <!-- Common.js -->
+    <script src="{{ url_for('static', filename='js/common.js') }}"></script>
+
+    <!-- Script da página -->
+    <script>
+        // Renderiza ícones iniciais
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+
+        // ==========================================
+        // AUTO-REDIRECT SE JÁ ESTIVER LOGADO
+        // ==========================================
+        (async function checkAutoLogin() {
+            const user = await checkSession(null, false);
+            if (user) {
+                const destino = {
+                    'Supervisor': '/dashboard',
+                    'Gerente': '/dashboard',
+                    'Validador': '/validador',
+                    'Desenvolvedor': '/desenvolvedor'
+                }[user.nivel] || '/dashboard';
+
+                window.location.href = destino;
+            }
+        })();
+
+        // ==========================================
+        // TOGGLE DE VISIBILIDADE DA SENHA
+        // ==========================================
+        function togglePasswordVisibility() {
+            const input = document.getElementById('login-password');
+            const icon = document.getElementById('toggle-password-icon');
+            if (!input || !icon) return;
+
+            if (input.type === 'password') {
+                input.type = 'text';
+                icon.setAttribute('data-lucide', 'eye-off');
+            } else {
+                input.type = 'password';
+                icon.setAttribute('data-lucide', 'eye');
+            }
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        // ==========================================
+        // ESTADO COMPARTILHADO
+        // ==========================================
+        let _loginErrorTimer = null;
+        let _blockCountdownTimer = null;
+
+        // ==========================================
+        // ERRO INLINE DO LOGIN
+        // ==========================================
+        function showLoginError(msg, options = {}) {
+            const { persistent = false, isBlock = false } = options;
+            const box = document.getElementById('login-error');
+            const msgEl = document.getElementById('login-error-msg');
+            if (!box || !msgEl) return;
+
+            if (_loginErrorTimer) {
+                clearTimeout(_loginErrorTimer);
+                _loginErrorTimer = null;
+            }
+
+            msgEl.innerHTML = msg;
+            box.classList.remove('hidden');
+
+            if (isBlock) {
+                box.classList.remove('bg-red-50', 'dark:bg-red-900/20', 'border-red-200', 'dark:border-red-900/50');
+                box.classList.add('bg-amber-50', 'dark:bg-amber-900/20', 'border-amber-200', 'dark:border-amber-900/50');
+                msgEl.classList.remove('text-red-700', 'dark:text-red-300');
+                msgEl.classList.add('text-amber-700', 'dark:text-amber-300');
+            } else {
+                box.classList.add('bg-red-50', 'dark:bg-red-900/20', 'border-red-200', 'dark:border-red-900/50');
+                box.classList.remove('bg-amber-50', 'dark:bg-amber-900/20', 'border-amber-200', 'dark:border-amber-900/50');
+                msgEl.classList.add('text-red-700', 'dark:text-red-300');
+                msgEl.classList.remove('text-amber-700', 'dark:text-amber-300');
+            }
+
+            if (!persistent) {
+                _loginErrorTimer = setTimeout(() => {
+                    box.classList.add('hidden');
+                    _loginErrorTimer = null;
+                }, 6000);
+            }
+        }
+
+        function clearLoginError() {
+            const box = document.getElementById('login-error');
+            if (box) box.classList.add('hidden');
+            if (_loginErrorTimer) {
+                clearTimeout(_loginErrorTimer);
+                _loginErrorTimer = null;
+            }
+        }
+
+        // ==========================================
+        // CONTADOR DE BLOQUEIO
+        // ==========================================
+        function startBlockCountdown(seconds) {
+            stopBlockCountdown();
+            let remaining = seconds;
+
+            const updateMsg = () => {
+                const mm = String(Math.floor(remaining / 60)).padStart(2, '0');
+                const ss = String(remaining % 60).padStart(2, '0');
+                showLoginError(
+                    `<i data-lucide="lock" class="inline w-3 h-3 mr-1"></i>` +
+                    `<strong>Conta bloqueada.</strong> Tente novamente em <strong>${mm}:${ss}</strong>`,
+                    { persistent: true, isBlock: true }
+                );
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+            };
+
+            updateMsg();
+
+            _blockCountdownTimer = setInterval(() => {
+                remaining--;
+                if (remaining <= 0) {
+                    stopBlockCountdown();
+                    clearLoginError();
+                    return;
+                }
+                updateMsg();
+            }, 1000);
+
+            const btn = document.getElementById('btn-login');
+            if (btn) btn.disabled = true;
+        }
+
+        function stopBlockCountdown() {
+            if (_blockCountdownTimer) {
+                clearInterval(_blockCountdownTimer);
+                _blockCountdownTimer = null;
+            }
+            const btn = document.getElementById('btn-login');
+            if (btn) btn.disabled = false;
+        }
+
+        // ==========================================
+        // SUBMIT DO LOGIN
+        // ==========================================
+        document.getElementById('login-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            clearLoginError();
+            stopBlockCountdown();
+
+            const email = document.getElementById('login-email').value.trim().toLowerCase();
+            const password = document.getElementById('login-password').value;
+
+            if (!email || !password) {
+                showLoginError('Preencha e-mail e senha.');
+                return;
+            }
+
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                showLoginError('E-mail em formato inválido.');
+                return;
+            }
+
+            const btn = document.getElementById('btn-login');
+            const labelEl = document.getElementById('btn-login-label');
+            const loadingEl = document.getElementById('btn-login-loading');
+
+            btn.disabled = true;
+            labelEl.classList.add('hidden');
+            loadingEl.classList.remove('hidden');
+            loadingEl.classList.add('flex');
+
+            try {
+                const response = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ email: email, senha: password })
+                });
+
+                const data = await response.json().catch(() => ({}));
+
+                if (response.ok && data.success) {
+                    const destino = {
+                        'Supervisor': '/dashboard',
+                        'Gerente': '/dashboard',
+                        'Validador': '/validador',
+                        'Desenvolvedor': '/desenvolvedor'
+                    }[data.user?.nivel] || '/dashboard';
+
+                    const isForceChange = data.force_change_password;
+                    const url = isForceChange
+                        ? destino + '?force_change=1'
+                        : destino;
+
+                    const msg = isForceChange
+                        ? '⚠️ Bem-vindo! Você precisa atualizar sua senha agora.'
+                        : 'Bem-vindo, ' + (data.user?.nome || '') + '!';
+
+                    const toastType = isForceChange ? 'warning' : 'success';
+                    const toastDuration = isForceChange ? 4500 : 2000;
+
+                    showToast(msg, toastType, toastDuration);
+
+                    const redirectDelay = isForceChange ? 3500 : 800;
+                    setTimeout(() => { window.location.href = url; }, redirectDelay);
+
+                } else if (response.status === 423 && data.blocked) {
+                    const seg = data.remaining_seconds || (15 * 60);
+                    startBlockCountdown(seg);
+
+                } else {
+                    const msg = data.message || 'Credenciais inválidas.';
+                    showLoginError(msg, { persistent: true });
+                }
+            } catch (err) {
+                console.error('Falha no login:', err);
+                showLoginError('Falha de conexão com o servidor. Tente novamente.', { persistent: true });
+            } finally {
+                if (!_blockCountdownTimer) {
+                    btn.disabled = false;
+                }
+                labelEl.classList.remove('hidden');
+                loadingEl.classList.add('hidden');
+                loadingEl.classList.remove('flex');
+            }
+        });
+
+        // ==========================================
+        // LIMPA ERRO AO DIGITAR
+        // ==========================================
+        ['login-email', 'login-password'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.addEventListener('input', () => {
+                    if (!_blockCountdownTimer) {
+                        clearLoginError();
+                    }
+                });
+            }
+        });
+
+        // ==========================================================
+        // 🆕 ESQUECI MINHA SENHA — Estado e funções
+        // ==========================================================
+
+        let _forgotState = {
+            captchaId: null,
+            cadsList: [],
+            loading: false,
+        };
+
+        // ABRIR / FECHAR MODAL
+        async function openForgotPassword() {
+            const modal = document.getElementById('forgot-modal');
+            if (!modal) return;
+
+            resetForgotForm();
+
+            modal.classList.remove('hidden');
+            modal.classList.add('is-open');
+            document.body.style.overflow = 'hidden';
+
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+
+            await Promise.all([
+                loadCaptcha(),
+                loadCadsList(),
+            ]);
+
+            setTimeout(() => {
+                document.getElementById('forgot-email')?.focus();
+            }, 200);
+        }
+
+        function closeForgotPassword() {
+            const modal = document.getElementById('forgot-modal');
+            if (!modal) return;
+            modal.classList.add('hidden');
+            modal.classList.remove('is-open');
+            document.body.style.overflow = '';
+            resetForgotForm();
+        }
+
+        // Fecha ao clicar fora
+        document.addEventListener('click', (e) => {
+            const modal = document.getElementById('forgot-modal');
+            if (modal && modal.classList.contains('is-open') && e.target === modal) {
+                closeForgotPassword();
+            }
+        });
+
+        // Fecha com ESC
+        document.addEventListener('keydown', (e) => {
+            const modal = document.getElementById('forgot-modal');
+            if (e.key === 'Escape' && modal && modal.classList.contains('is-open')) {
+                closeForgotPassword();
+            }
+        });
+
+        // RESET
+        function resetForgotForm() {
+            document.getElementById('forgot-form')?.classList.remove('hidden');
+            document.getElementById('forgot-success')?.classList.add('hidden');
+            document.getElementById('forgot-form-actions')?.classList.remove('hidden');
+            document.getElementById('forgot-form-actions')?.classList.add('flex');
+            document.getElementById('forgot-success-actions')?.classList.add('hidden');
+
+            const email = document.getElementById('forgot-email');
+            const captcha = document.getElementById('forgot-captcha-answer');
+            const nome = document.getElementById('forgot-nome');
+            if (email) email.value = '';
+            if (captcha) captcha.value = '';
+            if (nome) nome.value = '';
+
+            clearForgotError();
+
+            document.querySelectorAll('#cads-container input[type="checkbox"]').forEach(cb => {
+                cb.checked = false;
+                cb.closest('.cad-item')?.classList.remove('is-checked');
+            });
+
+            _forgotState.loading = false;
+            setForgotLoading(false);
+        }
+
+        // CARREGA CAPTCHA
+        async function loadCaptcha() {
+            const questionEl = document.getElementById('captcha-question');
+            if (!questionEl) return;
+
+            questionEl.textContent = 'Carregando...';
+            _forgotState.captchaId = null;
+
+            try {
+                const r = await fetch('/api/auth/captcha', {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                });
+                const data = await r.json();
+
+                if (data && data.success && data.id) {
+                    _forgotState.captchaId = data.id;
+                    questionEl.textContent = data.question;
+                } else {
+                    questionEl.textContent = 'Erro ao carregar';
+                }
+            } catch (err) {
+                console.error('[captcha] erro:', err);
+                questionEl.textContent = 'Erro ao carregar';
+            }
+        }
+
+        function reloadCaptcha() {
+            const answerEl = document.getElementById('forgot-captcha-answer');
+            if (answerEl) answerEl.value = '';
+            loadCaptcha();
+        }
+
+        // CARREGA CADs
+        async function loadCadsList() {
+            const container = document.getElementById('cads-container');
+            if (!container) return;
+
+            container.innerHTML = '<p class="text-xs text-slate-400 text-center py-6">Carregando CADs...</p>';
+
+            try {
+                const r = await fetch('/api/auth/cads-list', {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                });
+                const data = await r.json();
+
+                if (data && data.success && Array.isArray(data.cads)) {
+                    _forgotState.cadsList = data.cads;
+                    renderCadsList(data.cads);
+                } else {
+                    container.innerHTML = '<p class="text-xs text-red-500 text-center py-6">Erro ao carregar lista de CADs</p>';
+                }
+            } catch (err) {
+                console.error('[cads] erro:', err);
+                container.innerHTML = '<p class="text-xs text-red-500 text-center py-6">Erro de conexão</p>';
+            }
+        }
+
+        function renderCadsList(cads) {
+            const container = document.getElementById('cads-container');
+            if (!container) return;
+
+            if (!cads || cads.length === 0) {
+                container.innerHTML = '<p class="text-xs text-slate-400 text-center py-6">Nenhum CAD encontrado</p>';
+                return;
+            }
+
+            container.innerHTML = cads.map(cad => `
+                <label class="cad-item" data-cad="${escapeHtml(cad)}">
+                    <input type="checkbox" value="${escapeHtml(cad)}" onchange="onCadToggle(this)">
+                    <span>${escapeHtml(cad)}</span>
+                </label>
+            `).join('');
+        }
+
+        function onCadToggle(checkbox) {
+            const item = checkbox.closest('.cad-item');
+            if (!item) return;
+            if (checkbox.checked) {
+                item.classList.add('is-checked');
+            } else {
+                item.classList.remove('is-checked');
+            }
+        }
+
+        function getMarkedCads() {
+            return Array.from(document.querySelectorAll('#cads-container input[type="checkbox"]:checked'))
+                .map(cb => cb.value);
+        }
+
+        // HELPER: escape HTML
+        function escapeHtml(str) {
+            if (str == null) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        // ERRO INLINE
+        function showForgotError(msg) {
+            const box = document.getElementById('forgot-error');
+            const msgEl = document.getElementById('forgot-error-msg');
+            if (!box || !msgEl) return;
+            msgEl.textContent = msg;
+            box.classList.remove('hidden');
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        function clearForgotError() {
+            document.getElementById('forgot-error')?.classList.add('hidden');
+        }
+
+        // LOADING DO BOTÃO
+        function setForgotLoading(isLoading) {
+            const btn = document.getElementById('btn-forgot-submit');
+            const label = document.getElementById('btn-forgot-label');
+            const loading = document.getElementById('btn-forgot-loading');
+            if (!btn || !label || !loading) return;
+
+            btn.disabled = isLoading;
+            if (isLoading) {
+                label.classList.add('hidden');
+                loading.classList.remove('hidden');
+                loading.classList.add('flex');
+            } else {
+                label.classList.remove('hidden');
+                loading.classList.add('hidden');
+                loading.classList.remove('flex');
+            }
+        }
+
+        // SUBMIT
+        async function submitForgotPassword() {
+            if (_forgotState.loading) return;
+
+            clearForgotError();
+
+            const email = document.getElementById('forgot-email').value.trim().toLowerCase();
+            const captchaAnswer = document.getElementById('forgot-captcha-answer').value.trim();
+            const nome = document.getElementById('forgot-nome').value.trim();
+            const cads = getMarkedCads();
+
+            if (!email) {
+                showForgotError('Informe seu e-mail corporativo.');
+                document.getElementById('forgot-email')?.focus();
+                return;
+            }
+
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                showForgotError('E-mail em formato inválido.');
+                return;
+            }
+
+            if (!email.endsWith('@acme.example')) {
+                showForgotError('Use seu e-mail corporativo @acme.example.');
+                return;
+            }
+
+            if (!_forgotState.captchaId) {
+                showForgotError('Aguarde o carregamento do desafio anti-bot.');
+                return;
+            }
+
+            if (captchaAnswer === '') {
+                showForgotError('Responda o desafio anti-bot.');
+                return;
+            }
+
+            if (cads.length === 0 && !nome) {
+                showForgotError('Preencha seu nome ou selecione seus CADs.');
+                return;
+            }
+
+            _forgotState.loading = true;
+            setForgotLoading(true);
+
+            try {
+                const r = await fetch('/api/auth/forgot-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({
+                        email: email,
+                        captcha_id: _forgotState.captchaId,
+                        captcha_answer: captchaAnswer,
+                        nome: nome,
+                        cads: cads,
+                    })
+                });
+
+                const data = await r.json().catch(() => ({}));
+
+                // Independente do resultado, mostra a tela de sucesso
+                // (mensagem é sempre genérica por segurança)
+                showForgotSuccess();
+
+            } catch (err) {
+                console.error('[forgot-password] erro:', err);
+                showForgotError('Falha de conexão. Tente novamente em instantes.');
+            } finally {
+                _forgotState.loading = false;
+                setForgotLoading(false);
+            }
+        }
+
+        // MOSTRA TELA DE SUCESSO
+        function showForgotSuccess() {
+            document.getElementById('forgot-form')?.classList.add('hidden');
+            document.getElementById('forgot-success')?.classList.remove('hidden');
+            document.getElementById('forgot-form-actions')?.classList.add('hidden');
+            document.getElementById('forgot-form-actions')?.classList.remove('flex');
+            document.getElementById('forgot-success-actions')?.classList.remove('hidden');
+
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+    </script>
+</body>
+</html>

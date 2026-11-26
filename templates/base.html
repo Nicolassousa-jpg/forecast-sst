@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8">
+  <title>{% block title %}Forecast SST{% endblock %}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <meta name="description" content="{% block meta_description %}Forecast SST{% endblock %}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+
+  <!-- Overlay de loading -->
+  <div id="loadingOverlay">
+    <div class="loading-spinner"></div>
+  </div>
+
+  {% if session.get('user') %}
+
+  <!-- HEADER -->
+  <header class="app-header">
+    <div class="app-header-left">
+      <button id="menuToggle" type="button" aria-label="Abrir menu" class="btn-hamburger">
+        <span></span><span></span><span></span>
+      </button>
+
+      <span class="app-header-title">
+        <span class="app-header-title-brand">ACME</span>
+        <span class="app-header-title-inspecao">Forecast</span>
+      </span>
+    </div>
+
+    <div class="app-header-right" style="display:flex; align-items:center; gap:8px;">
+      <span id="headerGreeting"
+            class="header-greeting"
+            data-user="{{ session['user'].get('nome') or session['user'].get('email') }}">
+      </span>
+
+      <div class="user-profile-wrapper">
+        <div class="user-avatar" id="userAvatar">
+          {{ (session['user'].get('nome') or session['user'].get('email') or '?')[:1] | upper }}
+        </div>
+
+        <div class="user-menu" id="userMenu">
+          <div class="user-menu-header">
+            <div class="user-avatar-large">
+              {{ (session['user'].get('nome') or session['user'].get('email') or '?')[:1] | upper }}
+            </div>
+            <div class="user-menu-info">
+              <div class="user-name">{{ session['user'].get('nome') or 'Usuário' }}</div>
+              <div class="user-email">{{ session['user'].get('email') }}</div>
+              <div class="user-role">Nível: {{ session['user'].get('nivel') }}</div>
+              <div class="user-role">Cluster: {{ session['user'].get('cluster') }}</div>
+            </div>
+          </div>
+          <div class="user-menu-actions">
+            <a href="javascript:void(0)" class="user-logout" onclick="logout()">Sair</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- MENU LATERAL -->
+  <div id="sideMenuOverlay" class="side-menu-overlay"></div>
+
+  <nav id="sideMenu" class="side-menu">
+    <div class="side-menu-header">
+      <div class="side-menu-title">Menu</div>
+      <button id="menuClose" type="button" aria-label="Fechar menu" class="side-menu-close">×</button>
+    </div>
+
+    <!-- NAVEGAÇÃO -->
+    <div class="side-menu-section open">
+      <button class="side-menu-section-toggle" type="button">
+        <span class="side-menu-section-title">Navegação</span>
+        <span class="side-menu-chevron">▾</span>
+      </button>
+      <div class="side-menu-section-content">
+        <a href="{{ url_for('dashboard_view') }}" class="side-menu-link">
+          <span class="side-menu-icon">📊</span><span>Dashboard</span>
+        </a>
+
+        {% if session['user'].get('nivel') in ['Validador', 'Desenvolvedor'] %}
+        <a href="{{ url_for('validador_view') }}" class="side-menu-link">
+          <span class="side-menu-icon">✅</span><span>Validador</span>
+        </a>
+        {% endif %}
+
+        {% if session['user'].get('nivel') == 'Desenvolvedor' %}
+        <a href="{{ url_for('desenvolvedor_view') }}" class="side-menu-link">
+          <span class="side-menu-icon">🧰</span><span>Desenvolvedor</span>
+        </a>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- SISTEMA -->
+    <div class="side-menu-section open">
+      <button class="side-menu-section-toggle" type="button">
+        <span class="side-menu-section-title">Sistema</span>
+        <span class="side-menu-chevron">▾</span>
+      </button>
+      <div class="side-menu-section-content">
+        <a href="javascript:void(0)" class="side-menu-link" onclick="openSettings()">
+          <span class="side-menu-icon">⚙️</span><span>Configurações</span>
+        </a>
+        <a href="javascript:void(0)" class="side-menu-link side-menu-link-danger" onclick="logout()">
+          <span class="side-menu-icon">⏻</span><span>Sair</span>
+        </a>
+      </div>
+    </div>
+
+    {% if session['user'].get('nivel') == 'Desenvolvedor' %}
+    <!-- DEVTOOLS -->
+    <div class="side-menu-section">
+      <button class="side-menu-section-toggle" type="button">
+        <span class="side-menu-section-title">Devtools</span>
+        <span class="side-menu-chevron">▾</span>
+      </button>
+      <div class="side-menu-section-content">
+        <a href="javascript:void(0)" class="side-menu-link" onclick="devDbStatus()">
+          <span class="side-menu-icon">🗂</span><span>DB Status</span>
+        </a>
+        <a href="javascript:void(0)" class="side-menu-link" onclick="devDbHealth()">
+          <span class="side-menu-icon">🩺</span><span>DB Health</span>
+        </a>
+        <a href="javascript:void(0)" class="side-menu-link" onclick="devAnomalies()">
+          <span class="side-menu-icon">🚨</span><span>Anomalias</span>
+        </a>
+      </div>
+    </div>
+    {% endif %}
+  </nav>
+
+  {% endif %}
+
+  <!-- CONTEÚDO -->
+  <div class="container">
+    {% block content %}{% endblock %}
+  </div>
+
+  <!-- MODAL: CONFIGURAÇÕES -->
+  <div id="settingsModal" class="feedback-modal-overlay" style="display:none;">
+    <div class="feedback-modal">
+      <div class="feedback-modal-header">
+        <div class="feedback-modal-title">
+          <span class="feedback-modal-icon">⚙️</span>
+          <span>Configurações do sistema</span>
+        </div>
+        <button type="button" class="feedback-modal-close" onclick="closeSettings()">×</button>
+      </div>
+
+      <div class="feedback-modal-body">
+        <div class="label">Interface</div>
+
+        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+          <label style="display:flex; align-items:center; gap:8px;">
+            <input id="cfg_compact" type="checkbox">
+            <span class="hint">Tabela compacta</span>
+          </label>
+
+          <label style="display:flex; align-items:center; gap:8px;">
+            <input id="cfg_sound" type="checkbox">
+            <span class="hint">Som nas notificações</span>
+          </label>
+
+          <label style="display:flex; align-items:center; gap:8px;">
+            <input id="cfg_auto_read" type="checkbox">
+            <span class="hint">Marcar notificações como lidas ao abrir</span>
+          </label>
+        </div>
+
+        <div class="label">Auto-refresh</div>
+        <select id="cfg_refresh" class="input" style="width:auto; min-width:160px;">
+          <option value="0">Desativado</option>
+          <option value="30">30s</option>
+          <option value="60">60s</option>
+          <option value="300">5 min</option>
+        </select>
+
+        <div id="settingsMsg" class="msg" style="display:none; margin-top:10px;"></div>
+
+        <div style="display:flex; justify-content:flex-end; margin-top:12px; gap:8px;">
+          <button type="button" class="btn btn-secondary" onclick="resetSettings()">Restaurar</button>
+          <button type="button" class="btn btn-primary" onclick="saveSettings()">Salvar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/common.js') }}"></script>
+  {% block scripts %}{% endblock %}
+
+  <script>
+    // Saudações (igual seu exemplo)
+    document.addEventListener('DOMContentLoaded', function () {
+      const greetingEl = document.getElementById('headerGreeting');
+      if (greetingEl) {
+        const nome = greetingEl.dataset.user || "usuário";
+        const hora = new Date().getHours();
+
+        let saudacaoPeriodo = "Bom dia";
+        if (hora >= 12 && hora < 18) saudacaoPeriodo = "Boa tarde";
+        else if (hora >= 18 || hora < 5) saudacaoPeriodo = "Boa noite";
+
+        const opcoes = [`Olá, ${nome}`, `${saudacaoPeriodo}, ${nome}`];
+        greetingEl.textContent = opcoes[Math.floor(Math.random() * opcoes.length)];
+      }
+
+      // overlay loader hide
+      const overlay = document.getElementById('loadingOverlay');
+      if (overlay) {
+        const MIN_TIME = 400;
+        const start = performance.now();
+        function hideOverlay() {
+          const elapsed = performance.now() - start;
+          const remaining = Math.max(0, MIN_TIME - elapsed);
+          setTimeout(function () {
+            overlay.classList.add('hide');
+            setTimeout(function () { overlay.style.display = 'none'; }, 250);
+          }, remaining);
+        }
+        if (document.readyState === 'complete') hideOverlay();
+        else window.addEventListener('load', hideOverlay);
+      }
+
+      // user menu
+      const avatar = document.getElementById('userAvatar');
+      const menuUser = document.getElementById('userMenu');
+      if (avatar && menuUser) {
+        avatar.addEventListener('click', function (e) {
+          e.stopPropagation();
+          menuUser.classList.toggle('open');
+        });
+        document.addEventListener('click', function () {
+          menuUser.classList.remove('open');
+        });
+        menuUser.addEventListener('click', function (e) { e.stopPropagation(); });
+      }
+
+      // side menu
+      const btnToggle = document.getElementById('menuToggle');
+      const btnClose = document.getElementById('menuClose');
+      const sideMenu = document.getElementById('sideMenu');
+      const sideOverlay = document.getElementById('sideMenuOverlay');
+
+      function openMenu() {
+        if (!sideMenu || !sideOverlay) return;
+        sideMenu.classList.add('open');
+        sideOverlay.classList.add('open');
+        document.body.classList.add('menu-open');
+      }
+      function closeMenu() {
+        if (!sideMenu || !sideOverlay) return;
+        sideMenu.classList.remove('open');
+        sideOverlay.classList.remove('open');
+        document.body.classList.remove('menu-open');
+      }
+
+      if (btnToggle && sideMenu && sideOverlay) btnToggle.addEventListener('click', (e) => { e.stopPropagation(); openMenu(); });
+      if (btnClose) btnClose.addEventListener('click', (e) => { e.stopPropagation(); closeMenu(); });
+      if (sideOverlay) sideOverlay.addEventListener('click', closeMenu);
+
+      document.querySelectorAll('.side-menu-section-toggle').forEach(btn => {
+        const section = btn.closest('.side-menu-section');
+        if (!section) return;
+        btn.addEventListener('click', () => section.classList.toggle('open'));
+      });
+
+      // settings init
+      loadSettingsToUI();
+    });
+
+    // ==========================================
+    // SETTINGS (localStorage)
+    // ==========================================
+    const SETTINGS_KEY = "sst_forecast_settings_v1";
+    let refreshTimer = null;
+
+    function openSettings() {
+      const modal = document.getElementById('settingsModal');
+      if (modal) modal.style.display = 'flex';
+      loadSettingsToUI();
+    }
+    function closeSettings() {
+      const modal = document.getElementById('settingsModal');
+      if (modal) modal.style.display = 'none';
+    }
+
+    function getSettings() {
+      const defaults = { compact:false, sound:false, autoRead:true, refreshSec:0 };
+      try {
+        return { ...defaults, ...(JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}) };
+      } catch {
+        return defaults;
+      }
+    }
+
+    function loadSettingsToUI() {
+      const s = getSettings();
+      const c1 = document.getElementById('cfg_compact');
+      const c2 = document.getElementById('cfg_sound');
+      const c3 = document.getElementById('cfg_auto_read');
+      const sel = document.getElementById('cfg_refresh');
+      if (c1) c1.checked = !!s.compact;
+      if (c2) c2.checked = !!s.sound;
+      if (c3) c3.checked = !!s.autoRead;
+      if (sel) sel.value = String(s.refreshSec || 0);
+      applySettings(s);
+    }
+
+    function saveSettings() {
+      const s = {
+        compact: !!document.getElementById('cfg_compact')?.checked,
+        sound: !!document.getElementById('cfg_sound')?.checked,
+        autoRead: !!document.getElementById('cfg_auto_read')?.checked,
+        refreshSec: parseInt(document.getElementById('cfg_refresh')?.value || "0", 10)
+      };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+      applySettings(s);
+
+      const msg = document.getElementById('settingsMsg');
+      if (msg) {
+        msg.style.display = 'block';
+        msg.className = 'msg ok';
+        msg.textContent = 'Configurações salvas.';
+        setTimeout(() => { msg.style.display = 'none'; }, 1200);
+      }
+      closeSettings();
+    }
+
+    function resetSettings() {
+      localStorage.removeItem(SETTINGS_KEY);
+      loadSettingsToUI();
+    }
+
+    function applySettings(s) {
+      document.body.classList.toggle('compact-mode', !!s.compact);
+
+      if (refreshTimer) clearInterval(refreshTimer);
+      if (s.refreshSec && s.refreshSec > 0) {
+        refreshTimer = setInterval(() => {
+          try {
+            if (typeof fetchForecast === 'function') fetchForecast();
+            if (typeof fetchNotifications === 'function') fetchNotifications();
+          } catch (_) {}
+        }, s.refreshSec * 1000);
+      }
+    }
+
+    // Devtools quick calls (somente se rota existir e usuário for dev)
+    async function devDbStatus() {
+      const resp = await apiFetch('/api/dev/db-status');
+      if (!resp) return;
+      const data = await resp.json().catch(()=>null);
+      showToast('DB Status carregado.', 'info');
+      console.log('DB Status:', data);
+    }
+    async function devDbHealth() {
+      const resp = await apiFetch('/api/dev/db-health');
+      if (!resp) return;
+      const data = await resp.json().catch(()=>null);
+      showToast('DB Health carregado.', 'info');
+      console.log('DB Health:', data);
+    }
+    async function devAnomalies() {
+      const resp = await apiFetch('/api/dev/anomalies');
+      if (!resp) return;
+      const data = await resp.json().catch(()=>null);
+      showToast('Anomalias carregadas.', 'info');
+      console.log('Anomalias:', data);
+    }
+  </script>
+
+</body>
+</html>
